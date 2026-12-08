@@ -1,5 +1,9 @@
 package com.bablo.app
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,9 +18,14 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -35,6 +44,12 @@ private fun hz(v: Double) = when {
 @Composable
 fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockReward) -> Unit, onDenied: () -> Unit) {
     val mono = FontFamily.Monospace
+    val context = LocalContext.current
+    var notificationDenied by remember { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationDenied = !granted || !MiningService.canShowNotification(context)
+        if (!notificationDenied) game.configureBackgroundMining(true)
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("⛏️ Майнер бабла БУРМАЛДА-67", fontWeight = FontWeight.Black, fontSize = 20.sp)
@@ -71,11 +86,35 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
                     when {
                         game.cpuLevel == 0 -> "Процессор ещё не куплен"
                         !game.minerEnabled -> "Майнинг на паузе · уровень ${game.cpuLevel}"
-                        else -> "Частота: ${hz(game.cpuHz)} · уровень ${game.cpuLevel}/${BabloGame.CPU_MAX_LEVEL}"
+                        else -> "Общая частота: ${hz(game.cpuHz)} · уровень ${game.cpuLevel}/${BabloGame.CPU_MAX_LEVEL}"
                     },
                     fontWeight = FontWeight.Bold,
                 )
                 MinerDiagnostics(game)
+                if (game.cpuLevel > 0) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Майнить в фоне", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        Switch(
+                            checked = game.mineInBackground,
+                            onCheckedChange = { enabled ->
+                                notificationDenied = false
+                                when {
+                                    !enabled -> game.configureBackgroundMining(false)
+                                    MiningService.canShowNotification(context) -> game.configureBackgroundMining(true)
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    else -> notificationDenied = true
+                                }
+                            },
+                            modifier = Modifier.semantics { contentDescription = "Майнить в фоне" },
+                        )
+                    }
+                    Text(
+                        if (notificationDenied) "Разреши уведомления БАБЛО в настройках Android."
+                        else "Показывает блоки и заработок в уведомлении, пока приложение свёрнуто.",
+                        fontSize = 12.sp,
+                    )
+                }
             }
         }
 
@@ -95,6 +134,22 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
                 },
                 fontWeight = FontWeight.Black,
             )
+        }
+
+        if (game.cpuLevel > 0) {
+            Text(
+                "Ферма: ${game.minerCount} из ${BabloGame.MAX_MINERS} майнеров",
+                fontWeight = FontWeight.Bold,
+            )
+            if (game.minerCount < BabloGame.MAX_MINERS) {
+                FilledTonalButton(
+                    onClick = { if (game.buyMiner()) onUpgrade() else onDenied() },
+                    enabled = game.money >= game.nextMinerCost,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Купить майнер · ${formatBablo(game.nextMinerCost)}")
+                }
+            }
         }
 
         Text("🥧 Число π", fontWeight = FontWeight.Black, fontSize = 18.sp)

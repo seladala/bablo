@@ -16,6 +16,8 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
@@ -839,8 +841,34 @@ class BabloGame(context: Context) {
     var cpuReboots by mutableIntStateOf(0)
         private set
     private var cpuAcc = 0.0
+    private var nextMiner = 0
     private var pendingBlocks = 0
-    private var savedNonce = prefs.getLong("nonce", 0L)
+    private val savedNonces = LongArray(MAX_MINERS) { index ->
+        prefs.getLong(if (index == 0) "nonce" else "nonce_$index", index.toLong() shl 48)
+    }
+    private val extraMiners = mutableListOf<BurmaldaCpu>()
+    private val minerPreparation = Mutex()
+
+    internal var activityVisible by mutableStateOf(false)
+    var mineInBackground by mutableStateOf(prefs.getBoolean("mineInBackground", false))
+        private set
+    var minerCount by mutableIntStateOf(prefs.getInt("minerCount", 1).coerceIn(1, MAX_MINERS))
+        private set
+    val nextMinerCost: Double get() = 6.7e15 * 67.0.pow(minerCount - 1)
+
+    fun configureBackgroundMining(enabled: Boolean) {
+        mineInBackground = enabled
+        prefs.edit().putBoolean("mineInBackground", enabled).apply()
+    }
+
+    fun buyMiner(): Boolean {
+        if (cpuLevel == 0 || minerCount == MAX_MINERS || money < nextMinerCost) return false
+        money -= nextMinerCost
+        cpu?.let { extraMiners += bootCpu(it.program, minerCount) }
+        minerCount++
+        save()
+        return true
+    }
 
     var minerEnabled by mutableStateOf(prefs.getBoolean("minerEnabled", true))
         private set
@@ -850,7 +878,7 @@ class BabloGame(context: Context) {
     val minerRunning get() = minerEnabled && cpuLevel > 0
     private val ratedCpuHz: Double
         get() = 670.0 * 2.0.pow(cpuLevel - 1) * (if (has(Perk.CPU_CACHE)) 1.67 else 1.0)
-    val cpuHz: Double get() = if (minerRunning) ratedCpuHz * minerPower / 100 else 0.0
+    val cpuHz: Double get() = if (minerRunning) ratedCpuHz * minerCount * minerPower / 100 else 0.0
     val nextCpuHz: Double get() = ratedCpuHz * 2
 
     fun configureMiner(enabled: Boolean, power: Int = minerPower) {
@@ -872,17 +900,62 @@ class BabloGame(context: Context) {
         return true
     }
 
-    private fun bootCpu(program: BurmaldaProgram): BurmaldaCpu = BurmaldaCpu(program).also { c ->
-        c.mem[BURMALDA_NONCE_ADDR] = savedNonce
+    private fun bootCpu(program: BurmaldaProgram, index: Int): BurmaldaCpu = BurmaldaCpu(program).also { c ->
+        c.mem[BURMALDA_NONCE_ADDR] = savedNonces[index]
         c.onOut = { port, _ -> if (port == BURMALDA_PORT_BLOCK) pendingBlocks++ }
     }
 
-    suspend fun prepareMiner() {
-        if (!minerRunning || cpu != null) return
+    suspend fun prepareMiner() = minerPreparation.withLock {
+        if (!minerRunning || cpu != null) return@withLock
         val program = withContext(Dispatchers.Default) {
             BurmaldaAsm.assemble(burmaldaSource()) { ensureActive() }
         }
-        if (minerRunning) cpu = bootCpu(program)
+        if (minerRunning) {
+            for (index in 1 until minerCount) extraMiners += bootCpu(program, index)
+            cpu = bootCpu(program, 0)
+        }
+    }
+
+    data class MiningTick(val earned: Double, val blocks: Int, val piSixSeven: Boolean)
+
+    fun tickMining(dtSec: Double): MiningTick {
+        val now = System.currentTimeMillis()
+        if (now - clock >= 100) clock = now
+        val firstMiner = cpu
+        if (firstMiner == null || !minerRunning) return MiningTick(0.0, 0, false)
+
+        cpuAcc += cpuHz * dtSec
+        val requested = cpuAcc.toInt()
+        val budget = requested.coerceAtMost(MAX_INSTR_PER_TICK * minerPower / 100)
+        cpuAcc -= requested
+        val perMiner = budget / minerCount
+        val remainder = budget % minerCount
+        for (offset in 0 until minerCount) {
+            val cycles = perMiner + if (offset < remainder) 1 else 0
+            if (cycles == 0) break
+            val index = (nextMiner + offset) % minerCount
+            val proc = if (index == 0) firstMiner else extraMiners[index - 1]
+            proc.run(cycles)
+            cpuCycles += cycles
+            savedNonces[index] = proc.mem[BURMALDA_NONCE_ADDR]
+            if (proc.halted) {
+                cpuReboots++
+                val restarted = bootCpu(proc.program, index)
+                if (index == 0) cpu = restarted else extraMiners[index - 1] = restarted
+            }
+        }
+        nextMiner = (nextMiner + remainder) % minerCount
+
+        var earned = 0.0
+        var piSixSeven = false
+        val blocks = pendingBlocks
+        repeat(blocks) {
+            val reward = mineBlock()
+            earned += reward.amount
+            piSixSeven = piSixSeven || reward.sixSeven
+        }
+        pendingBlocks = 0
+        return MiningTick(earned, blocks, piSixSeven)
     }
 
     /** Награда за блок: знак π решает множитель, «67» подряд в π — x67. */
@@ -1004,33 +1077,7 @@ class BabloGame(context: Context) {
             }
         }
 
-        var mined = 0.0
-        var blocks = 0
-        var piSixSeven = false
-        val proc = cpu
-        if (proc != null && minerRunning) {
-            cpuAcc += cpuHz * dtSec
-            val requested = cpuAcc.toInt()
-            val budget = requested.coerceAtMost(MAX_INSTR_PER_TICK * minerPower / 100)
-            cpuAcc -= requested
-            if (budget > 0) {
-                proc.run(budget)
-                cpuCycles += budget
-                savedNonce = proc.mem[BURMALDA_NONCE_ADDR]
-                if (proc.halted) {
-                    // Процессор упал — перезагружаем с того же nonce.
-                    cpuReboots++
-                    cpu = bootCpu(proc.program)
-                }
-            }
-            repeat(pendingBlocks) {
-                val b = mineBlock()
-                mined += b.amount
-                blocks++
-                piSixSeven = piSixSeven || b.sixSeven
-            }
-            pendingBlocks = 0
-        }
+        val mining = tickMining(dtSec)
 
         var bubbles = 0
         if (turbo) {
@@ -1038,7 +1085,7 @@ class BabloGame(context: Context) {
             bubbles = turboAcc.toInt()
             turboAcc -= bubbles
         }
-        return TickResult(bubbles, boiled, mined, blocks, piSixSeven)
+        return TickResult(bubbles, boiled, mining.earned, mining.blocks, mining.piSixSeven)
     }
 
     fun save() {
@@ -1066,9 +1113,11 @@ class BabloGame(context: Context) {
             putInt("slotThrees", slotThrees)
             putInt("slotCrowns", slotCrowns)
             putInt("cpuLevel", cpuLevel)
+            putInt("minerCount", minerCount)
             putLong("blocks", blocksFound)
             putLong("cycles", cpuCycles)
-            putLong("nonce", savedNonce)
+            putLong("nonce", savedNonces[0])
+            for (index in 1 until minerCount) putLong("nonce_$index", savedNonces[index])
             putInt("piSixSevens", piSixSevens)
             putString("pi", pi.save())
             putString("piDigits", piDigits)
@@ -1096,6 +1145,7 @@ class BabloGame(context: Context) {
     companion object {
         const val SAVE_VERSION = 3
         const val CPU_MAX_LEVEL = 13
+        const val MAX_MINERS = 8
         const val MAX_INSTR_PER_TICK = 250_000
         val SLOT_SYMBOLS = listOf("💸", "💰", "🌯", "🧖", "👑", "6️⃣", "7️⃣")
         const val GEN_GROWTH = 1.15

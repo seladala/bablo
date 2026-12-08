@@ -105,7 +105,8 @@ object Updater {
                     }
                 }
             }
-            check(digest.digest().toHex() == release.sha256) { "SHA-256 скачанного APK не совпадает с релизом GitHub" }
+            val downloadedHash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            check(downloadedHash == release.sha256) { "SHA-256 скачанного APK не совпадает с релизом GitHub" }
             file
         } catch (e: Exception) {
             file.delete()
@@ -232,7 +233,7 @@ fun UpdateCheckButton() {
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (busy) "Проверяем…" else "🔄 Проверить обновления") }
+        ) { Text(if (busy) "Проверяем GitHub…" else "🔄 Проверить обновления на GitHub") }
         status?.let { Text(it, fontSize = 12.sp, color = Color.White.copy(alpha = 0.7f)) }
     }
     found?.let { UpdateDialog(it) { found = null } }

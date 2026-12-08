@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -109,23 +110,28 @@ private val RAINBOW = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, C
 class MainActivity : ComponentActivity() {
     private lateinit var game: BabloGame
     private lateinit var sound: SoundEngine
-    private var foreground by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!ReleaseIntegrity.isExpectedBuild(this)) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Подпись APK не совпадает")
-                .setMessage("Скачай официальную сборку БАБЛО 67 со страницы релизов GitHub.")
-                .setPositiveButton("Закрыть") { _, _ -> finish() }
-                .setOnCancelListener { finish() }
-                .show()
-            return
-        }
-        game = BabloGame(this)
+        game = (application as BabloApplication).game
         sound = SoundEngine(this)
         handleOAuth(intent)
         setContent {
+            val foreground = game.activityVisible
+            val backgroundMining = game.mineInBackground && game.minerRunning
+            LaunchedEffect(foreground, backgroundMining) {
+                if (!foreground || !backgroundMining) return@LaunchedEffect
+                val service = Intent(this@MainActivity, MiningService::class.java)
+                if (MiningService.canShowNotification(this@MainActivity)) {
+                    try {
+                        ContextCompat.startForegroundService(this@MainActivity, service)
+                    } catch (_: IllegalStateException) {
+                        game.configureBackgroundMining(false)
+                    }
+                } else {
+                    game.configureBackgroundMining(false)
+                }
+            }
             BabloTheme(game) { BabloScreen(game, sound, foreground) }
         }
     }
@@ -148,11 +154,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        foreground = true
+        game.activityVisible = true
     }
 
     override fun onPause() {
-        foreground = false
+        game.activityVisible = false
         super.onPause()
         if (::game.isInitialized) game.save()
     }
@@ -220,12 +226,24 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
     var callLine by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<Updater.Release?>(null) }
 
-    // При запуске смотрим, нет ли на GitHub сборки новее (у локальных сборок номер 0 — не пристаём).
-    LaunchedEffect(Unit) {
-        if (Updater.currentBuild > 0) {
-            runCatching { Updater.latest() }.getOrNull()
-                ?.takeIf { it.build > Updater.currentBuild }
-                ?.let { update = it }
+    var lastUpdateCheck by remember { mutableLongStateOf(-1L) }
+    var lastUpdateOffered by remember { mutableIntStateOf(0) }
+    LaunchedEffect(foreground) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!foreground || Updater.currentBuild <= 0 ||
+            (lastUpdateCheck >= 0 && now - lastUpdateCheck < 15 * 60_000L)
+        ) return@LaunchedEffect
+        val latest = try {
+            Updater.latest()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        lastUpdateCheck = now
+        if (latest != null && latest.build > maxOf(Updater.currentBuild, lastUpdateOffered)) {
+            lastUpdateOffered = latest.build
+            update = latest
         }
     }
     var pressed by remember { mutableStateOf(false) }
@@ -305,8 +323,14 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
         }
     }
 
-    // Игровой цикл: автобабло, турбо-бульки, зажатие, дождь, частицы.
-    LaunchedEffect(Unit) {
+    // Игровой цикл передаёт добычу сервису, когда экран скрыт.
+    LaunchedEffect(foreground) {
+        if (!foreground) {
+            pressed = false
+            holdCharge = 0f
+            ultraProgress = 0f
+            return@LaunchedEffect
+        }
         var last = 0L
         var saveAcc = 0f
         var rainAcc = 0f
@@ -315,6 +339,7 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
         var lastMinedFx = 0L
         while (true) {
             withFrameNanos { now ->
+                if (!game.activityVisible) return@withFrameNanos
                 val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
                 last = now
                 val tr = game.tick(dt.toDouble())
@@ -612,7 +637,7 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
         if (game.winterMode && foreground) WinterSnow(Modifier.matchParentSize())
 
         // 📞 Входящий звонок от бабла
-        game.call?.let { c ->
+        game.call?.takeIf { foreground }?.let { c ->
             IncomingCall(
                 c,
                 sound,

@@ -94,6 +94,7 @@ fun BabloSheet(
                 1 -> perksTab(game, onBuy)
                 2 -> hammamTab(game, onHammamUp, onDenied)
                 3 -> {
+                    item { UpdateCheckButton() }
                     item {
                         ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                             Row(
