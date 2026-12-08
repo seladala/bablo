@@ -1,0 +1,3 @@
+-classobfuscationdictionary obfuscation-names.txt
+-obfuscationdictionary obfuscation-names.txt
+-packageobfuscationdictionary obfuscation-names.txt

@@ -335,27 +335,40 @@ class BabloGame(context: Context) {
         private set
     private var nextCallAt = System.currentTimeMillis() + 90_000
 
+    private val depCredentialStore = DepCredentialStore(prefs)
+
     /** Bearer-токен DEP: OAuth access-токен или API-ключ. */
-    var depKey by mutableStateOf(prefs.getString("depKey", "") ?: "")
+    var depKey by mutableStateOf("")
+        private set
     /** Пусто — вход по API-ключу, иначе OAuth и токен можно обновить. */
-    var depRefresh by mutableStateOf(prefs.getString("depRefresh", "") ?: "")
-    var depExpiresAt = prefs.getLong("depExpires", 0L)
+    var depRefresh by mutableStateOf("")
+        private set
+    var depExpiresAt = 0L
+        private set
     /** state последнего OAuth-запроса; хранится, потому что пока юзер в браузере, процесс могут убить. */
     var depOAuthState = prefs.getString("depOAuthState", "") ?: ""
     var depCallback by mutableStateOf<DepCallback?>(null)
 
-    fun setDepTokens(t: DepApi.Tokens) {
-        depKey = t.access
-        depRefresh = t.refresh
-        depExpiresAt = System.currentTimeMillis() + t.expiresInSec * 1000
-        save()
+    init {
+        val credentials = depCredentialStore.load()
+        depKey = credentials.access
+        depRefresh = credentials.refresh
+        depExpiresAt = credentials.expiresAt
     }
 
-    fun depLogout() {
-        depKey = ""
-        depRefresh = ""
-        depExpiresAt = 0L
-        save()
+    fun setDepTokens(t: DepApi.Tokens) {
+        updateDepCredentials(t.access, t.refresh, System.currentTimeMillis() + t.expiresInSec * 1000)
+    }
+
+    fun setDepApiKey(key: String) = updateDepCredentials(key, "", 0L)
+
+    fun depLogout() = updateDepCredentials("", "", 0L)
+
+    private fun updateDepCredentials(access: String, refresh: String, expiresAt: Long) {
+        depCredentialStore.save(DepCredentials(access, refresh, expiresAt))
+        depKey = access
+        depRefresh = refresh
+        depExpiresAt = expiresAt
     }
 
     /** Сколько накапало, пока игрок отсутствовал; UI показывает и обнуляет. */
@@ -1048,7 +1061,6 @@ class BabloGame(context: Context) {
             putInt("calls", callsAnswered)
             putInt("depSpins", depSpins)
             putInt("depJackpots", depJackpots)
-            putString("depKey", depKey)
             putInt("slotSpins", slotSpins)
             putInt("slotSixSevens", slotSixSevens)
             putInt("slotThrees", slotThrees)
@@ -1060,8 +1072,6 @@ class BabloGame(context: Context) {
             putInt("piSixSevens", piSixSevens)
             putString("pi", pi.save())
             putString("piDigits", piDigits)
-            putString("depRefresh", depRefresh)
-            putLong("depExpires", depExpiresAt)
             putString("depOAuthState", depOAuthState)
             putLong("ultraStart", ultraStart)
             putLong("ultraReady", ultraReadyAt)

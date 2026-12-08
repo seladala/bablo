@@ -113,6 +113,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!ReleaseIntegrity.isExpectedBuild(this)) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Подпись APK не совпадает")
+                .setMessage("Скачай официальную сборку БАБЛО 67 со страницы релизов GitHub.")
+                .setPositiveButton("Закрыть") { _, _ -> finish() }
+                .setOnCancelListener { finish() }
+                .show()
+            return
+        }
         game = BabloGame(this)
         sound = SoundEngine(this)
         handleOAuth(intent)
@@ -123,7 +132,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleOAuth(intent)
+        if (::game.isInitialized) handleOAuth(intent)
     }
 
     /** bablo67://oauth?code=...&state=... — DEP ID вернул нас после входа. */
@@ -145,12 +154,12 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         foreground = false
         super.onPause()
-        game.save()
+        if (::game.isInitialized) game.save()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        sound.release()
+        if (::sound.isInitialized) sound.release()
     }
 }
 

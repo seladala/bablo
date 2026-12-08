@@ -104,7 +104,7 @@ fun BabloSheet(
                                 Column(Modifier.weight(1f)) {
                                     Text("❄️ Новогодний режим", fontWeight = FontWeight.Bold)
                                     Text(
-                                        "Метель с кристаллами льда. Каждая снежинка считает π. Сильно нагружает телефон.",
+                                        "600 снежинок считают π. Порывы ветра, сияние и искры сильно нагружают телефон.",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }

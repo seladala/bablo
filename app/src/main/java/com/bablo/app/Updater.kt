@@ -36,13 +36,14 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /** Обновление прямо из приложения: смотрим последний релиз на GitHub и ставим его APK. */
 object Updater {
     private const val LATEST = "https://api.github.com/repos/seladala/bablo/releases/latest"
     const val RELEASES_PAGE = "https://github.com/seladala/bablo/releases"
 
-    data class Release(val build: Int, val title: String, val notes: String, val apkUrl: String, val size: Long)
+    data class Release(val build: Int, val title: String, val notes: String, val apkUrl: String, val size: Long, val sha256: String)
 
     val currentBuild get() = BuildConfig.BUILD_NUMBER
 
@@ -59,13 +60,18 @@ object Updater {
             val build = json.optString("tag_name").removePrefix("bablo-").toIntOrNull() ?: return@withContext null
             val assets = json.optJSONArray("assets") ?: return@withContext null
             val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-                .firstOrNull { it.optString("name").endsWith(".apk") } ?: return@withContext null
+                .firstOrNull { it.optString("name") == "bablo-67.apk" } ?: return@withContext null
+            val digest = apk.optString("digest")
+            check(digest.matches(Regex("sha256:[0-9a-f]{64}"))) { "GitHub не предоставил SHA-256 обновления" }
+            val apkUrl = apk.optString("browser_download_url")
+            check(apkUrl == "$RELEASES_PAGE/download/bablo-$build/bablo-67.apk") { "Неизвестный адрес обновления" }
             Release(
                 build = build,
                 title = json.optString("name").ifEmpty { "Сборка $build" },
                 notes = json.optString("body"),
-                apkUrl = apk.optString("browser_download_url"),
+                apkUrl = apkUrl,
                 size = apk.optLong("size"),
+                sha256 = digest.removePrefix("sha256:"),
             )
         } finally {
             conn.disconnect()
@@ -77,6 +83,7 @@ object Updater {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "bablo-${release.build}.apk")
+        val digest = MessageDigest.getInstance("SHA-256")
         val conn = URL(release.apkUrl).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 15_000
@@ -92,12 +99,17 @@ object Updater {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        digest.update(buf, 0, n)
                         done += n
                         if (total > 0) onProgress((done.toFloat() / total).coerceIn(0f, 1f))
                     }
                 }
             }
+            check(digest.digest().toHex() == release.sha256) { "SHA-256 скачанного APK не совпадает с релизом GitHub" }
             file
+        } catch (e: Exception) {
+            file.delete()
+            throw e
         } finally {
             conn.disconnect()
         }

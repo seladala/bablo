@@ -233,7 +233,7 @@ fun DepTab(game: BabloGame, onDep: (DepApi.Spin.Result) -> Unit, onDenied: () ->
                 visualTransformation = PasswordVisualTransformation(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { game.depKey = keyInput; game.save() }, enabled = keyInput.isNotBlank()) {
+                Button(onClick = { game.setDepApiKey(keyInput) }, enabled = keyInput.isNotBlank()) {
                     Text("Подключить ✅")
                 }
                 TextButton(onClick = { uri.openUri(DepApi.DOCS_URL) }) { Text("Где взять ключ?") }

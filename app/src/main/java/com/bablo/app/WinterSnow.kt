@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -25,14 +27,20 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-private const val FLAKE_COUNT = 336
-private const val PI_SAMPLES = 4096
+private const val FLAKE_COUNT = 600
+private const val PI_SAMPLES = 8192
 private const val FRAME_INTERVAL_NANOS = 32_000_000L
 private val IceBlue = Color(0xFF91CDFF)
 
 @Composable
 internal fun WinterSnow(modifier: Modifier) {
-    val flakes = remember { List(FLAKE_COUNT) { Snowflake(Random.nextInt(), it % 3) } }
+    val flakes = remember {
+        List(FLAKE_COUNT) { Snowflake(Random.nextInt(), it % 4) }.sortedBy { it.layer }
+    }
+    val aurora = remember { Path() }
+    val auroraBrush = remember {
+        Brush.horizontalGradient(listOf(Color.Transparent, Color(0xFF5AF3CA), Color(0xFF8388FF), Color.Transparent))
+    }
     var frame by remember { mutableStateOf<SnowFrame?>(null) }
 
     LaunchedEffect(flakes) {
@@ -56,14 +64,46 @@ internal fun WinterSnow(modifier: Modifier) {
 
     Canvas(modifier) {
         val current = frame ?: return@Canvas
+        val seconds = current.seconds
         val margin = 30.dp.toPx()
         val travel = size.height + 2 * margin
+        val auroraHeight = size.height * 0.26f
+        aurora.reset()
+        aurora.moveTo(0f, 0f)
+        repeat(33) { step ->
+            val fraction = step / 32f
+            val wave = sin(fraction * 7f + seconds * 0.8f) + 0.32f * sin(fraction * 21f - seconds)
+            aurora.lineTo(fraction * size.width, auroraHeight * (0.50f + 0.20f * wave))
+        }
+        aurora.lineTo(size.width, 0f)
+        aurora.close()
+        drawPath(aurora, auroraBrush, alpha = 0.15f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                listOf(Color.Transparent, IceBlue.copy(alpha = 0.18f)),
+                startY = size.height * 0.72f,
+                endY = size.height,
+            ),
+            topLeft = Offset(0f, size.height * 0.72f),
+            size = Size(size.width, size.height * 0.28f),
+        )
+
         flakes.forEachIndexed { index, flake ->
-            val seconds = current.seconds
             val radius = flake.radius.dp.toPx()
             val drift = sin(seconds * flake.sway + flake.phase)
-            val x = flake.x * size.width + drift * radius * 2.5f
+            val gust = sin(seconds * 0.8f + flake.layer * 0.9f)
+            val x = flake.x * size.width + drift * radius * 2.5f + gust * radius * flake.layer
             val y = (flake.y * travel + seconds * flake.speed.dp.toPx()) % travel - margin
+            if (flake.layer >= 2) {
+                drawLine(
+                    IceBlue,
+                    start = Offset(x - gust * radius * 0.75f, y - radius * 1.8f),
+                    end = Offset(x, y),
+                    strokeWidth = radius * 0.075f,
+                    alpha = flake.opacity * 0.24f,
+                    cap = StrokeCap.Round,
+                )
+            }
             val accuracy = (1f - abs(current.estimates[index] - PI.toFloat()) * 4f).coerceIn(0f, 1f)
             val alpha = flake.opacity * (0.50f + accuracy * 0.50f)
             withTransform({
@@ -77,6 +117,10 @@ internal fun WinterSnow(modifier: Modifier) {
                 drawPath(flake.facets, IceBlue, alpha = alpha * 0.34f)
                 drawPath(flake.facets, Color.White, alpha = alpha * 0.9f, style = Stroke(0.035f))
                 drawCircle(Color.White, radius = 0.069f, center = Offset.Zero, alpha = alpha)
+                if (flake.layer == 3 && accuracy > 0.96f) {
+                    drawLine(Color.White, Offset(-1.3f, 0f), Offset(1.3f, 0f), 0.028f, alpha = alpha)
+                    drawLine(Color.White, Offset(0f, -1.3f), Offset(0f, 1.3f), 0.028f, alpha = alpha)
+                }
             }
         }
     }
@@ -84,7 +128,7 @@ internal fun WinterSnow(modifier: Modifier) {
 
 private data class SnowFrame(val seconds: Float, val estimates: FloatArray)
 
-private class Snowflake(val seed: Int, layer: Int) {
+private class Snowflake(val seed: Int, val layer: Int) {
     private val random = Random(seed)
     val x = random.nextFloat()
     val y = random.nextFloat()
