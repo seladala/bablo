@@ -1,7 +1,10 @@
 package com.bablo.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +21,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +53,13 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationDenied = !granted || !MiningService.canShowNotification(context)
         if (!notificationDenied) game.configureBackgroundMining(true)
+    }
+    val showLiveUpdateSettings = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && game.mineInBackground
+    var canPromote by remember { mutableStateOf(false) }
+    LaunchedEffect(showLiveUpdateSettings, game.activityVisible) {
+        if (showLiveUpdateSettings && game.activityVisible) {
+            canPromote = MiningService.canPromoteNotification(context)
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -114,6 +125,20 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
                         else "Показывает блоки и заработок в уведомлении, пока приложение свёрнуто.",
                         fontSize = 12.sp,
                     )
+                    if (showLiveUpdateSettings && !canPromote && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                        FilledTonalButton(onClick = {
+                            val settings = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            try {
+                                context.startActivity(settings)
+                            } catch (_: ActivityNotFoundException) {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                                )
+                            }
+                        }) { Text("Разрешить Live Updates в Android") }
+                    }
                 }
             }
         }

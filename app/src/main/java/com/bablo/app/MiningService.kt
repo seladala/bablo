@@ -12,7 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
-import androidx.core.app.NotificationCompat
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +24,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+
 class BabloApplication : Application() {
     val game by lazy { BabloGame(this) }
 }
@@ -34,6 +36,8 @@ class MiningService : Service() {
     private val notifications get() = requireNotNull(getSystemService(NotificationManager::class.java))
     private var miningJob: Job? = null
     private var didWork = false
+    private var liveUpdateDismissed = false
+    private var notificationDirty = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,6 +45,12 @@ class MiningService : Service() {
         if (intent?.action == ACTION_STOP) {
             game.configureBackgroundMining(false)
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_HIDE_CHIP) {
+            liveUpdateDismissed = true
+            notificationDirty = true
+            if (miningJob?.isActive != true) stopSelf()
             return START_NOT_STICKY
         }
         if (miningJob?.isActive == true) return START_NOT_STICKY
@@ -59,6 +69,7 @@ class MiningService : Service() {
         var previous = SystemClock.elapsedRealtime()
         var lastUpdate = previous
         var lastSave = previous
+        var wasVisible = game.activityVisible
         var blocks = 0L
         var earned = 0.0
         while (scope.isActive && game.mineInBackground && game.minerRunning) {
@@ -79,13 +90,15 @@ class MiningService : Service() {
                 previous = SystemClock.elapsedRealtime()
             }
             val now = SystemClock.elapsedRealtime()
-            if (now - lastUpdate >= 2_000) {
+            if (notificationDirty || wasVisible != game.activityVisible || now - lastUpdate >= 2_000) {
                 if (!canShowNotification(this)) {
                     game.configureBackgroundMining(false)
                     break
                 }
                 notifications.notify(NOTIFICATION_ID, notification(blocks, earned))
                 lastUpdate = now
+                wasVisible = game.activityVisible
+                notificationDirty = false
             }
             if (!game.activityVisible && now - lastSave >= 5_000) {
                 game.save()
@@ -105,17 +118,31 @@ class MiningService : Service() {
             this, 1, Intent(this, MiningService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mining_notification)
             .setContentTitle("БУРМАЛДА‑67 · майнеров ${game.minerCount}")
-            .setContentText("В фоне: $blocks блоков · +${formatBablo(earned)} БАБЛО")
+            .setContentText("Блоки: $blocks · +${formatBablo(earned)} БАБЛО")
             .setSubText("Мощность ${game.minerPower}%")
             .setContentIntent(open)
-            .addAction(0, "Остановить фон", stop)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(Notification.Action.Builder(null, "Остановить фон", stop).build())
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .build()
+            .setShowWhen(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            !game.activityVisible && !liveUpdateDismissed && canPromoteNotification(this)
+        ) {
+            val hideChip = PendingIntent.getService(
+                this, 2, Intent(this, MiningService::class.java).setAction(ACTION_HIDE_CHIP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(Notification.Action.Builder(null, "Скрыть чип", hideChip).build())
+            builder.setDeleteIntent(hideChip)
+            return builder.buildLiveUpdate(blockCountForChip(blocks))
+        }
+        return builder.build()
     }
 
     override fun onDestroy() {
@@ -128,6 +155,11 @@ class MiningService : Service() {
         private const val CHANNEL_ID = "bablo_mining"
         private const val NOTIFICATION_ID = 67
         private const val ACTION_STOP = "com.bablo.app.STOP_BACKGROUND_MINING"
+        private const val ACTION_HIDE_CHIP = "com.bablo.app.HIDE_MINING_LIVE_UPDATE"
+
+        fun canPromoteNotification(context: Context): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+                context.getSystemService(NotificationManager::class.java)?.canPostPromotedNotifications() == true
 
         fun canShowNotification(context: Context): Boolean {
             val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(CHANNEL_ID)
@@ -135,4 +167,30 @@ class MiningService : Service() {
                 channel?.importance != NotificationManager.IMPORTANCE_NONE
         }
     }
+}
+
+private fun blockCountForChip(blocks: Long): String = when {
+    blocks >= 1_000_000 -> "${blocks / 1_000_000}м бл"
+    blocks >= 1_000 -> "${blocks / 1_000}к бл"
+    else -> "$blocks бл"
+}
+
+@RequiresApi(36)
+private fun Notification.Builder.buildLiveUpdate(chipText: String): Notification {
+    // EXTRA_REQUEST_PROMOTED_ONGOING появился в QPR. Передаём тот же extra с базовым SDK 36.
+    extras.putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true)
+    setShortCriticalText(chipText)
+    val standard = build()
+    if (standard.hasPromotableCharacteristics()) return standard
+
+    // Первые сборки Android 16 требовали colorized, более новые требуют обратного.
+    setColor(0xFF12614F.toInt())
+    setColorized(true)
+    val legacy = build()
+    if (legacy.hasPromotableCharacteristics()) return legacy
+
+    extras.putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, false)
+    setShortCriticalText(null)
+    setColorized(false)
+    return build()
 }
