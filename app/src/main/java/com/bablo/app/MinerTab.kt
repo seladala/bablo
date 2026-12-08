@@ -10,14 +10,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 private fun hz(v: Double) = when {
     v >= 1e6 -> "%.2f МГц".format(v / 1e6)
@@ -28,8 +34,6 @@ private fun hz(v: Double) = when {
 /** Вкладка майнера: процессор БУРМАЛДА-67 майнит бабло, каждый блок — новый знак π. */
 @Composable
 fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockReward) -> Unit, onDenied: () -> Unit) {
-    @Suppress("UNUSED_VARIABLE") val tick = game.clock // перерисовка 10 раз в секунду
-    val cpu = game.cpu
     val mono = FontFamily.Monospace
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -43,33 +47,35 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
 
         ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Майнинг", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                    Switch(
+                        checked = game.minerRunning,
+                        onCheckedChange = { game.configureMiner(it) },
+                        enabled = game.cpuLevel > 0,
+                        modifier = Modifier.semantics { contentDescription = "Майнинг" },
+                    )
+                }
+                Text("Мощность: ${game.minerPower}%")
+                Slider(
+                    value = game.minerPower.toFloat(),
+                    onValueChange = { game.configureMiner(game.minerEnabled, it.roundToInt()) },
+                    valueRange = 5f..100f,
+                    steps = 18,
+                    modifier = Modifier.semantics { contentDescription = "Мощность майнера" },
+                )
                 Text(
-                    if (game.cpuLevel == 0) "Частота: процессор выключен" else "Частота: ${hz(game.cpuHz)} · уровень ${game.cpuLevel}/${BabloGame.CPU_MAX_LEVEL}",
+                    when {
+                        game.cpuLevel == 0 -> "Процессор ещё не куплен"
+                        !game.minerEnabled -> "Майнинг на паузе · уровень ${game.cpuLevel}"
+                        else -> "Частота: ${hz(game.cpuHz)} · уровень ${game.cpuLevel}/${BabloGame.CPU_MAX_LEVEL}"
+                    },
                     fontWeight = FontWeight.Bold,
                 )
-                if (cpu == null) {
-                    Text("💾 Ассемблер собирает программу…", fontSize = 13.sp)
-                } else {
-                    Text(
-                        "Программа: ${cpu.program.sourceLines} строк, ${cpu.program.size} инструкций",
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.6f),
-                    )
-                    Text("PC=%05d  SP=%d  > %s".format(cpu.pc, cpu.sp, cpu.currentText), fontFamily = mono, fontSize = 11.sp, maxLines = 1)
-                    for (row in 0 until 4) {
-                        Text(
-                            (0 until 2).joinToString("  ") { col ->
-                                val i = row * 2 + col
-                                "R$i=%016X".format(cpu.r[i])
-                            },
-                            fontFamily = mono,
-                            fontSize = 11.sp,
-                        )
-                    }
-                    Text("nonce ${cpu.mem[BURMALDA_NONCE_ADDR]}", fontFamily = mono, fontSize = 11.sp)
-                }
-                Text("🧱 Блоков: ${game.blocksFound} · 🧠 инструкций: ${game.cpuCycles}", fontSize = 13.sp)
-                if (game.cpuReboots > 0) Text("♻️ Перезагрузок: ${game.cpuReboots}", fontSize = 12.sp, color = Color(0xFFFFCC80))
+                MinerDiagnostics(game)
             }
         }
 
@@ -85,7 +91,7 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
                 when {
                     game.cpuMaxed -> "🔥 Максимальный разгон"
                     game.cpuLevel == 0 -> "⛏️ Запустить майнер · ${formatBablo(game.cpuCost)}"
-                    else -> "⬆️ Разогнать до ${hz(game.cpuHz * 2)} · ${formatBablo(game.cpuCost)}"
+                    else -> "⬆️ Разогнать до ${hz(game.nextCpuHz)} · ${formatBablo(game.cpuCost)}"
                 },
                 fontWeight = FontWeight.Black,
             )
@@ -110,4 +116,38 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
             }
         }
     }
+}
+
+@Composable
+private fun MinerDiagnostics(game: BabloGame) {
+    val running = game.minerRunning
+    if (running) {
+        @Suppress("UNUSED_VARIABLE") val tick = game.clock // Обновляем регистры ~10 раз в секунду.
+    }
+    val cpu = game.cpu
+    val mono = FontFamily.Monospace
+    if (cpu == null && running) {
+        Text("💾 Ассемблер собирает программу…", fontSize = 13.sp)
+    }
+    if (cpu != null) {
+        Text(
+            "Программа: ${cpu.program.sourceLines} строк, ${cpu.program.size} инструкций",
+            fontSize = 12.sp,
+            color = Color.White.copy(alpha = 0.6f),
+        )
+        Text("PC=%05d  SP=%d  > %s".format(cpu.pc, cpu.sp, cpu.currentText), fontFamily = mono, fontSize = 11.sp, maxLines = 1)
+        for (row in 0 until 4) {
+            Text(
+                (0 until 2).joinToString("  ") { col ->
+                    val i = row * 2 + col
+                    "R$i=%016X".format(cpu.r[i])
+                },
+                fontFamily = mono,
+                fontSize = 11.sp,
+            )
+        }
+        Text("nonce ${cpu.mem[BURMALDA_NONCE_ADDR]}", fontFamily = mono, fontSize = 11.sp)
+    }
+    Text("🧱 Блоков: ${game.blocksFound} · 🧠 инструкций: ${game.cpuCycles}", fontSize = 13.sp)
+    if (game.cpuReboots > 0) Text("♻️ Перезагрузок: ${game.cpuReboots}", fontSize = 12.sp, color = Color(0xFFFFCC80))
 }

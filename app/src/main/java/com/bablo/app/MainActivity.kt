@@ -109,6 +109,7 @@ private val RAINBOW = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, C
 class MainActivity : ComponentActivity() {
     private lateinit var game: BabloGame
     private lateinit var sound: SoundEngine
+    private var foreground by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,7 +117,7 @@ class MainActivity : ComponentActivity() {
         sound = SoundEngine(this)
         handleOAuth(intent)
         setContent {
-            BabloTheme(game) { BabloScreen(game, sound) }
+            BabloTheme(game) { BabloScreen(game, sound, foreground) }
         }
     }
 
@@ -136,7 +137,13 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+    }
+
     override fun onPause() {
+        foreground = false
         super.onPause()
         game.save()
     }
@@ -156,6 +163,7 @@ fun paletteFor(game: BabloGame) = when {
     game.mode67 -> Palette(Color(0xFFB388FF), Color(0xFFFFD600), Color(0xFF1A0033), Color(0xFF0D0D2B))
     game.ultraBablo -> Palette(Color(0xFFFFD600), Color(0xFFFF6D00), Color(0xFF3E2000), Color(0xFF1A0F00))
     game.turbo -> Palette(Color(0xFF40C4FF), Color(0xFF00E676), Color(0xFF00213A), Color(0xFF001A12))
+    game.winterMode -> Palette(Color(0xFFB5ECFF), Color(0xFFFFDB93), Color(0xFF13355D), Color(0xFF060F24))
     else -> Palette(Color(0xFF00E676), Color(0xFFFFD600), Color(0xFF0B2A14), Color(0xFF050F08))
 }
 
@@ -181,7 +189,12 @@ private fun BabloTheme(game: BabloGame, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BabloScreen(game: BabloGame, sound: SoundEngine) {
+private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean) {
+    val minerRunning = game.minerRunning
+    LaunchedEffect(game, foreground, minerRunning) {
+        if (foreground && minerRunning) game.prepareMiner()
+    }
+
     val measurer = rememberTextMeasurer()
     val fx = remember { Fx(measurer) }
     val haptic = LocalHapticFeedback.current
@@ -586,6 +599,8 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine) {
                 )
             }
         }
+
+        if (game.winterMode && foreground) WinterSnow(Modifier.matchParentSize())
 
         // 📞 Входящий звонок от бабла
         game.call?.let { c ->

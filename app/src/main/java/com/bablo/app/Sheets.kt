@@ -30,6 +30,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,7 +93,31 @@ fun BabloSheet(
                 0 -> businessTab(game, onBuy)
                 1 -> perksTab(game, onBuy)
                 2 -> hammamTab(game, onHammamUp, onDenied)
-                3 -> items(Skin.entries) { SkinRow(game, it, onBuy) }
+                3 -> {
+                    item {
+                        ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                            Row(
+                                Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("❄️ Новогодний режим", fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Метель с кристаллами льда. Каждая снежинка считает π. Сильно нагружает телефон.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Switch(
+                                    checked = game.winterMode,
+                                    onCheckedChange = game::updateWinterMode,
+                                    modifier = Modifier.semantics { contentDescription = "Новогодний режим" },
+                                )
+                            }
+                        }
+                    }
+                    items(Skin.entries) { SkinRow(game, it, onBuy) }
+                }
                 4 -> {
                     item {
                         Text(

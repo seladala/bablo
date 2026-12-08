@@ -14,7 +14,9 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.pow
-import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 /**
@@ -272,7 +274,7 @@ class BabloGame(context: Context) {
         private set
     var blocksFound by mutableLongStateOf(prefs.getLong("blocks", 0L))
         private set
-    var cpuCycles by mutableLongStateOf(prefs.getLong("cycles", 0L))
+    var cpuCycles = prefs.getLong("cycles", 0L)
         private set
     var piSixSevens by mutableIntStateOf(prefs.getInt("piSixSevens", 0))
         private set
@@ -281,6 +283,14 @@ class BabloGame(context: Context) {
 
     var soundOn by mutableStateOf(prefs.getBoolean("sound", true))
     var vibrationOn by mutableStateOf(prefs.getBoolean("vibration", true))
+
+    var winterMode by mutableStateOf(prefs.getBoolean("winterMode", false))
+        private set
+
+    fun updateWinterMode(enabled: Boolean) {
+        winterMode = enabled
+        prefs.edit().putBoolean("winterMode", enabled).apply()
+    }
 
     /** 1, 10 или 0 (= максимум) — сколько генераторов покупать за раз. */
     var buyAmount by mutableIntStateOf(1)
@@ -811,9 +821,7 @@ class BabloGame(context: Context) {
 
     // ---------- ⛏️ Майнер бабла БУРМАЛДА-67 ----------
 
-    /** Процессор с программой-майнером; собирается в фоне (60+ тысяч строк ассемблера). */
-    @Volatile
-    var cpu: BurmaldaCpu? = null
+    var cpu by mutableStateOf<BurmaldaCpu?>(null)
         private set
     var cpuReboots by mutableIntStateOf(0)
         private set
@@ -821,8 +829,25 @@ class BabloGame(context: Context) {
     private var pendingBlocks = 0
     private var savedNonce = prefs.getLong("nonce", 0L)
 
-    val cpuHz: Double
-        get() = if (cpuLevel == 0) 0.0 else 670.0 * 2.0.pow(cpuLevel - 1) * (if (has(Perk.CPU_CACHE)) 1.67 else 1.0)
+    var minerEnabled by mutableStateOf(prefs.getBoolean("minerEnabled", true))
+        private set
+    var minerPower by mutableIntStateOf(prefs.getInt("minerPower", 100).coerceIn(5, 100))
+        private set
+
+    val minerRunning get() = minerEnabled && cpuLevel > 0
+    private val ratedCpuHz: Double
+        get() = 670.0 * 2.0.pow(cpuLevel - 1) * (if (has(Perk.CPU_CACHE)) 1.67 else 1.0)
+    val cpuHz: Double get() = if (minerRunning) ratedCpuHz * minerPower / 100 else 0.0
+    val nextCpuHz: Double get() = ratedCpuHz * 2
+
+    fun configureMiner(enabled: Boolean, power: Int = minerPower) {
+        val limitedPower = power.coerceIn(5, 100)
+        if (minerEnabled == enabled && minerPower == limitedPower) return
+        minerEnabled = enabled
+        minerPower = limitedPower
+        prefs.edit().putBoolean("minerEnabled", enabled).putInt("minerPower", limitedPower).apply()
+    }
+
     val cpuCost: Double get() = 6.7e3 * 20.0.pow(cpuLevel)
     val cpuMaxed get() = cpuLevel >= CPU_MAX_LEVEL
     fun canUpgradeCpu() = !cpuMaxed && money >= cpuCost
@@ -839,10 +864,12 @@ class BabloGame(context: Context) {
         c.onOut = { port, _ -> if (port == BURMALDA_PORT_BLOCK) pendingBlocks++ }
     }
 
-    init {
-        thread(name = "burmalda-asm", isDaemon = true) {
-            cpu = bootCpu(BurmaldaAsm.assemble(burmaldaSource()))
+    suspend fun prepareMiner() {
+        if (!minerRunning || cpu != null) return
+        val program = withContext(Dispatchers.Default) {
+            BurmaldaAsm.assemble(burmaldaSource()) { ensureActive() }
         }
+        if (minerRunning) cpu = bootCpu(program)
     }
 
     /** Награда за блок: знак π решает множитель, «67» подряд в π — x67. */
@@ -968,10 +995,11 @@ class BabloGame(context: Context) {
         var blocks = 0
         var piSixSeven = false
         val proc = cpu
-        if (proc != null && cpuLevel > 0) {
+        if (proc != null && minerRunning) {
             cpuAcc += cpuHz * dtSec
-            val budget = cpuAcc.toInt().coerceAtMost(MAX_INSTR_PER_TICK)
-            cpuAcc = (cpuAcc - cpuAcc.toInt()).coerceAtMost(1.0)
+            val requested = cpuAcc.toInt()
+            val budget = requested.coerceAtMost(MAX_INSTR_PER_TICK * minerPower / 100)
+            cpuAcc -= requested
             if (budget > 0) {
                 proc.run(budget)
                 cpuCycles += budget

@@ -79,7 +79,7 @@ object BurmaldaAsm {
 
     private class Line(val no: Int, val op: String, val args: List<String>, val text: String)
 
-    fun assemble(source: String): BurmaldaProgram {
+    fun assemble(source: String, checkCancelled: () -> Unit = {}): BurmaldaProgram {
         val codeLabels = HashMap<String, Int>()
         val dataLabels = HashMap<String, Int>()
         val equ = HashMap<String, Long>()
@@ -91,6 +91,7 @@ object BurmaldaAsm {
 
         // Проход 1: метки, .equ, раскладка кода и данных.
         source.lineSequence().forEachIndexed { i, raw ->
+            if (i % 1024 == 0) checkCancelled()
             lines++
             var s = raw.substringBefore(';').trim()
             while (true) {
@@ -141,6 +142,7 @@ object BurmaldaAsm {
         val bReg = BooleanArray(n)
         val text = Array(n) { code[it].text }
         code.forEachIndexed { pc, line ->
+            if (pc % 1024 == 0) checkCancelled()
             val opc = BurmaldaOp.NAMES.indexOf(line.op)
             if (opc < 0) throw BurmaldaAsmException(line.no, "неизвестная инструкция ${line.op}")
             ops[pc] = opc
