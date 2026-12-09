@@ -29,6 +29,7 @@ jobs:
         with:
           name: bablo-67-apk
           path: bablo-67.apk
+          retention-days: 14
       - name: Release
         uses: softprops/action-gh-release@v2
         with:

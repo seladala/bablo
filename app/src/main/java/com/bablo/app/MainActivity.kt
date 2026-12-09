@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -199,6 +200,8 @@ class MainActivity : ComponentActivity() {
 data class Palette(val main: Color, val accent: Color, val bgTop: Color, val bgBottom: Color)
 
 fun paletteFor(game: BabloGame) = when {
+    game.cosmicMode == CosmicMode.FOUR_D -> Palette(Color(0xFF61F3FD), Color(0xFFFF7AED), Color(0xFF202054), Color(0xFF08091E))
+    game.cosmicMode == CosmicMode.GALACTIC -> Palette(Color(0xFFC7A5FF), Color(0xFFFFBD80), Color(0xFF24113F), Color(0xFF060719))
     game.ultraSuper -> Palette(Color(0xFFFF4081), Color(0xFF00E5FF), Color(0xFF3A0057), Color(0xFF00243A))
     game.fever -> Palette(Color(0xFFFF1744), Color(0xFFFFEA00), Color(0xFF4A0010), Color(0xFF1A0033))
     game.mode67 && game.ultraBablo -> Palette(Color(0xFFFFD600), Color(0xFFE040FB), Color(0xFF2A0845), Color(0xFF3E2723))
@@ -298,6 +301,8 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
     fun onBablo(at: Offset, held: Boolean = false) {
         val r = game.click()
         val emojis = when {
+            game.cosmicMode == CosmicMode.FOUR_D -> listOf("💠", "🔷", "✨")
+            game.cosmicMode == CosmicMode.GALACTIC -> listOf("🌌", "🪐", "✨")
             game.fever -> FEVER_EMOJI
             game.mode67 -> EMOJI_67
             game.ultraBablo -> ULTRA_EMOJI
@@ -485,6 +490,7 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
 
     // ---- Фон ----
     val palette = paletteFor(game)
+    val cosmicMode = game.cosmicMode
     val inf = rememberInfiniteTransition(label = "bg")
     val hue by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "hue")
     val bgTop by animateColorAsState(palette.bgTop, tween(800), label = "bgTop")
@@ -494,7 +500,7 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
         Modifier
             .fillMaxSize()
             .drawBehind {
-                if (game.ultraBablo || game.fever) {
+                if (game.cosmicMode == null && (game.ultraBablo || game.fever)) {
                     val h = if (game.fever || game.ultraSuper) (hue * 3f) % 360f else hue
                     drawRect(
                         Brush.verticalGradient(
@@ -524,6 +530,9 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
                 screenH = it.size.height.toFloat()
             }
     ) {
+        if (foreground && cosmicMode != null) {
+            CosmicBackdrop(cosmicMode, Modifier.matchParentSize())
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -564,6 +573,16 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
                     sound.play(Sfx.DENIED, volume = 0.4f)
                 },
             )
+            Spacer(Modifier.height(6.dp))
+            CosmicModesRow(game) { mode ->
+                if (game.activateCosmicMode(mode)) {
+                    val color = paletteFor(game).main
+                    fx.sparks(buttonCenter, 24, color, 1.1f)
+                    fx.ring(buttonCenter, color, screenW * 0.8f, 0.75f, 14f)
+                    sound.play(Sfx.ULTRA)
+                    buzz(true)
+                }
+            }
 
             BoxWithConstraints(
                 Modifier
@@ -1083,6 +1102,45 @@ private fun ModesRow(
 }
 
 @Composable
+private fun CosmicModesRow(game: BabloGame, onActivate: (CosmicMode) -> Unit) {
+    val current = game.cosmicMode
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (mode in CosmicMode.entries) {
+            val active = mode == current
+            val cooldown = game.cosmicReadyInMs(mode)
+            FilledTonalButton(
+                onClick = { onActivate(mode) },
+                enabled = current == null && cooldown == 0L,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                colors = if (active) ButtonDefaults.filledTonalButtonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                    disabledContentColor = Color.White,
+                ) else ButtonDefaults.filledTonalButtonColors(),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (mode == CosmicMode.FOUR_D && !active) "Режим 4D" else mode.title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        when {
+                            active -> "×${mode.boost} · ${formatTime(game.cosmicLeftMs)}"
+                            cooldown > 0L -> "через ${formatTime(cooldown)}"
+                            else -> "×${mode.boost} · ${formatTime(mode.durationMs)}"
+                        },
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ModeCard(
     emoji: String,
     title: String,
@@ -1173,6 +1231,7 @@ private fun UltimateButton(
     )
 
     val core = when {
+        game.cosmicMode != null -> listOf(palette.main, palette.bgTop, palette.bgBottom)
         game.fever || game.ultraSuper -> listOf(Color.White, Color.hsv(hue, 1f, 1f), Color.hsv((hue + 120f) % 360f, 1f, 0.5f))
         game.skin == Skin.RAINBOW -> listOf(Color.White, Color.hsv(hue, 0.9f, 1f), Color.hsv((hue + 180f) % 360f, 0.9f, 0.5f))
         game.mode67 && game.skin == Skin.CLASSIC -> listOf(Color(0xFFFFE57F), Color(0xFFFFAB00), Color(0xFF6A1B9A))
@@ -1254,6 +1313,14 @@ private fun UltimateButton(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val shadow = Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 6f), 12f)
                 when {
+                    game.cosmicMode == CosmicMode.FOUR_D -> {
+                        Text("УЛЬТРА 4D", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color.White, style = TextStyle(shadow = shadow))
+                        Text("БАБЛО", fontSize = 32.sp, fontWeight = FontWeight.Black, color = Color.White, style = TextStyle(shadow = shadow))
+                    }
+                    game.cosmicMode == CosmicMode.GALACTIC -> {
+                        Text("🌌", fontSize = 34.sp)
+                        Text("БАБЛО ×${CosmicMode.GALACTIC.boost}", fontSize = 22.sp, fontWeight = FontWeight.Black, color = Color.White, style = TextStyle(shadow = shadow))
+                    }
                     game.ultraSuper -> {
                         Text("УЛЬТРА", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White, style = TextStyle(shadow = shadow))
                         Text("СУПЕР", fontSize = 40.sp, fontWeight = FontWeight.Black, color = Color.White, style = TextStyle(shadow = shadow))

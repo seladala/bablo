@@ -213,6 +213,11 @@ private val CALL_LINES = listOf(
     "Ало, это офшор. Мы тут немного намножили, забери 🏝️",
 )
 
+enum class CosmicMode(val title: String, val boost: Int, val durationMs: Long, val cooldownMs: Long) {
+    FOUR_D("Ультра 4D", 67, 24_000L, 120_000L),
+    GALACTIC("Межгалактический", 167, 16_000L, 240_000L),
+}
+
 /** Всё состояние игры. Хаммам купить нельзя — но его можно улучшать. Это философия. */
 class BabloGame(context: Context) {
     private val prefs = context.getSharedPreferences("bablo", Context.MODE_PRIVATE)
@@ -329,6 +334,13 @@ class BabloGame(context: Context) {
     private var ultraReadyAt by mutableLongStateOf(prefs.getLong("ultraReady", 0L))
     private var superEnd by mutableLongStateOf(prefs.getLong("superEnd", 0L))
     private var superUsedThisUltra = prefs.getBoolean("superUsed", false)
+    private var cosmicSelection by mutableStateOf(CosmicMode.entries.firstOrNull {
+        it.name == prefs.getString("cosmicMode", null)
+    })
+    private var cosmicEnd by mutableLongStateOf(prefs.getLong("cosmicEnd", 0L))
+    private val cosmicCooldowns = CosmicMode.entries.associateWith {
+        mutableLongStateOf(prefs.getLong("cosmicReady_${it.name}", 0L))
+    }
     private var feverEnd by mutableLongStateOf(0L)
     private var frenzyEnd by mutableLongStateOf(0L)
 
@@ -547,6 +559,22 @@ class BabloGame(context: Context) {
     val superLeftMs: Long get() = (superEnd - clock).coerceAtLeast(0)
     val ultraReadyInMs: Long get() = (ultraReadyAt - clock).coerceAtLeast(0)
 
+    val cosmicMode: CosmicMode? get() = cosmicSelection.takeIf { clock < cosmicEnd }
+    val cosmicLeftMs: Long get() = (cosmicEnd - clock).coerceAtLeast(0L)
+    fun cosmicReadyInMs(mode: CosmicMode): Long = (cosmicCooldowns.getValue(mode).longValue - clock).coerceAtLeast(0L)
+
+    fun activateCosmicMode(mode: CosmicMode): Boolean {
+        val now = System.currentTimeMillis()
+        val nextReady = cosmicCooldowns.getValue(mode)
+        if (now < cosmicEnd || now < nextReady.longValue) return false
+        cosmicSelection = mode
+        cosmicEnd = now + mode.durationMs
+        nextReady.longValue = cosmicEnd + mode.cooldownMs
+        clock = now
+        save()
+        return true
+    }
+
     private val holdSpeed: Int get() = (if (has(Perk.ACCU)) 2 else 1) * (if (hammamHas(10)) 2 else 1)
     val ultraHoldMs: Long get() = ULTRA_HOLD / holdSpeed
     val superHoldMs: Long get() = SUPER_HOLD / holdSpeed
@@ -633,7 +661,11 @@ class BabloGame(context: Context) {
         get() {
             var m = baseMultiplier()
             if (mode67) m *= 6.7
-            if (ultraSuper) m *= 25.0 else if (ultraBablo) m *= 5.0
+            m *= cosmicMode?.boost?.toDouble() ?: when {
+                ultraSuper -> 25.0
+                ultraBablo -> 5.0
+                else -> 1.0
+            }
             if (fever) m *= feverMult
             if (frenzy) m *= 7.0
             return m
@@ -1184,6 +1216,9 @@ class BabloGame(context: Context) {
             putLong("ultraReady", ultraReadyAt)
             putLong("superEnd", superEnd)
             putBoolean("superUsed", superUsedThisUltra)
+            putString("cosmicMode", cosmicSelection?.name)
+            putLong("cosmicEnd", cosmicEnd)
+            cosmicCooldowns.forEach { (mode, ready) -> putLong("cosmicReady_${mode.name}", ready.longValue) }
             putFloat("temp", temperature)
             putBoolean("sound", soundOn)
             putBoolean("vibration", vibrationOn)
