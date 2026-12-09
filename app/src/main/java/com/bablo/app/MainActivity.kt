@@ -5,6 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -49,6 +53,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -110,13 +115,26 @@ private val RAINBOW = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, C
 class MainActivity : ComponentActivity() {
     private lateinit var game: BabloGame
     private lateinit var sound: SoundEngine
+    private var ready by mutableStateOf(false)
+    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        game = (application as BabloApplication).game
         sound = SoundEngine(this)
-        handleOAuth(intent)
         setContent {
+            if (!ready) {
+                Box(
+                    Modifier.fillMaxSize().background(Color(0xFF082C28)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = Color(0xFFFFCA65))
+                }
+                return@setContent
+            }
+            LaunchedEffect(sound) {
+                withFrameNanos { }
+                sound.prepare()
+            }
             val foreground = game.activityVisible
             val backgroundMining = game.mineInBackground && game.minerRunning
             LaunchedEffect(foreground, backgroundMining) {
@@ -134,10 +152,17 @@ class MainActivity : ComponentActivity() {
             }
             BabloTheme(game) { BabloScreen(game, sound, foreground) }
         }
+        lifecycleScope.launch {
+            game = withContext(Dispatchers.IO) { (application as BabloApplication).game }
+            game.activityVisible = resumed
+            handleOAuth(intent)
+            ready = true
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         if (::game.isInitialized) handleOAuth(intent)
     }
 
@@ -154,11 +179,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        game.activityVisible = true
+        resumed = true
+        if (::game.isInitialized) game.activityVisible = true
     }
 
     override fun onPause() {
-        game.activityVisible = false
+        resumed = false
+        if (::game.isInitialized) game.activityVisible = false
         super.onPause()
         if (::game.isInitialized) game.save()
     }
@@ -207,7 +234,16 @@ private fun BabloTheme(game: BabloGame, content: @Composable () -> Unit) {
 private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean) {
     val minerRunning = game.minerRunning
     LaunchedEffect(game, foreground, minerRunning) {
-        if (foreground && minerRunning) game.prepareMiner()
+        if (foreground && minerRunning) {
+            withFrameNanos { }
+            game.prepareMiner()
+        }
+    }
+    val winterEnabled = game.winterMode && foreground
+    var showSnow by remember { mutableStateOf(false) }
+    LaunchedEffect(winterEnabled) {
+        if (winterEnabled) withFrameNanos { }
+        showSnow = winterEnabled
     }
 
     val measurer = rememberTextMeasurer()
@@ -634,7 +670,7 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
             }
         }
 
-        if (game.winterMode && foreground) WinterSnow(Modifier.matchParentSize())
+        if (winterEnabled && showSnow) WinterSnow(Modifier.matchParentSize())
 
         // 📞 Входящий звонок от бабла
         game.call?.takeIf { foreground }?.let { c ->

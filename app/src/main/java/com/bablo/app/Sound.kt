@@ -3,8 +3,12 @@ package com.bablo.app
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -19,38 +23,63 @@ private const val TWO_PI = (2 * PI).toFloat()
 
 /** Все звуки синтезируются на лету и кешируются в WAV, никаких аудиофайлов в APK. */
 class SoundEngine(context: Context) {
-    private val pool = SoundPool.Builder()
-        .setMaxStreams(16)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_GAME)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-        )
-        .build()
+    private val appContext = context.applicationContext
+    private var pool: SoundPool? = null
+    private var released = false
     private val ids = IntArray(Sfx.entries.size)
     private val lastPlayed = LongArray(Sfx.entries.size)
 
     var enabled = true
 
-    init {
-        val dir = File(context.cacheDir, "sfx").apply { mkdirs() }
-        for (s in Sfx.entries) {
-            val f = File(dir, "${s.name.lowercase()}_v1.wav")
-            if (!f.exists()) writeWav(f, synth(s))
-            ids[s.ordinal] = pool.load(f.path, 1)
+    suspend fun prepare() {
+        val files = withContext(Dispatchers.IO) {
+            val dir = File(appContext.cacheDir, "sfx").apply { mkdirs() }
+            Sfx.entries.mapNotNull { sound ->
+                ensureActive()
+                try {
+                    val target = File(dir, "${sound.name.lowercase()}_v1.wav")
+                    if (!target.exists()) {
+                        val temp = File.createTempFile("sound-", ".wav", dir)
+                        try {
+                            writeWav(temp, synth(sound))
+                            if (!temp.renameTo(target) && !target.exists()) return@mapNotNull null
+                        } finally {
+                            temp.delete()
+                        }
+                    }
+                    sound to target
+                } catch (_: IOException) {
+                    null
+                }
+            }
         }
+        if (released) return
+        pool = SoundPool.Builder()
+            .setMaxStreams(16)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+            .build()
+            .also { ready -> files.forEach { (sound, file) -> ids[sound.ordinal] = ready.load(file.path, 1) } }
     }
 
     fun play(s: Sfx, rate: Float = 1f, volume: Float = 0.8f) {
-        if (!enabled) return
+        val ready = pool ?: return
+        if (!enabled || ids[s.ordinal] == 0) return
         val now = System.currentTimeMillis()
         if (now - lastPlayed[s.ordinal] < 35) return
         lastPlayed[s.ordinal] = now
-        pool.play(ids[s.ordinal], volume, volume, 1, 0, rate.coerceIn(0.5f, 2f))
+        ready.play(ids[s.ordinal], volume, volume, 1, 0, rate.coerceIn(0.5f, 2f))
     }
 
-    fun release() = pool.release()
+    fun release() {
+        released = true
+        pool?.release()
+        pool = null
+    }
 }
 
 private fun gen(sec: Float, f: (Float) -> Float) = FloatArray((sec * SR).toInt()) { i -> f(i / SR.toFloat()) }
@@ -96,11 +125,13 @@ private fun synth(s: Sfx): FloatArray {
             note(t, 0f, 0.22f, 392f * vib, 3f, ::square) * 0.25f + note(t, 0f, 0.22f, 784f * vib, 4f) * 0.3f +
                 note(t, 0.26f, 0.29f, 523.3f * vib, 3f, ::square) * 0.25f + note(t, 0.26f, 0.29f, 1046.5f * vib, 4f) * 0.3f
         }
-        Sfx.GOLDEN -> gen(0.7f) { t ->
+        Sfx.GOLDEN -> {
             val notes = floatArrayOf(1046.5f, 1174.7f, 1318.5f, 1568f, 1760f, 2093f, 2349f, 2637f)
-            var v = 0f
-            for (i in notes.indices) v += note(t, i * 0.05f, 0.4f, notes[i], 8f) * 0.25f
-            v
+            gen(0.7f) { t ->
+                var v = 0f
+                for (i in notes.indices) v += note(t, i * 0.05f, 0.4f, notes[i], 8f) * 0.25f
+                v
+            }
         }
         Sfx.FEVER -> gen(0.9f) { t ->
             val f = 200f + 1600f * t * t

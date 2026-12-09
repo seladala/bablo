@@ -60,6 +60,11 @@ private fun depResultText(r: DepApi.Spin.Result) = when (r.result) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DepTab(game: BabloGame, onDep: (DepApi.Spin.Result) -> Unit, onDenied: () -> Unit) {
+    LaunchedEffect(game) { game.prepareDepCredentials() }
+    if (!game.depCredentialsReady) {
+        Text("Загружаем сессию DEP…")
+        return
+    }
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
     var keyInput by remember { mutableStateOf(game.depKey) }

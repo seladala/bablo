@@ -14,11 +14,14 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlin.random.Random
 
 /**
@@ -338,6 +341,9 @@ class BabloGame(context: Context) {
     private var nextCallAt = System.currentTimeMillis() + 90_000
 
     private val depCredentialStore = DepCredentialStore(prefs)
+    private val depCredentialLoad = Mutex()
+    var depCredentialsReady by mutableStateOf(false)
+        private set
 
     /** Bearer-токен DEP: OAuth access-токен или API-ключ. */
     var depKey by mutableStateOf("")
@@ -351,11 +357,13 @@ class BabloGame(context: Context) {
     var depOAuthState = prefs.getString("depOAuthState", "") ?: ""
     var depCallback by mutableStateOf<DepCallback?>(null)
 
-    init {
-        val credentials = depCredentialStore.load()
+    suspend fun prepareDepCredentials() = depCredentialLoad.withLock {
+        if (depCredentialsReady) return@withLock
+        val credentials = withContext(Dispatchers.IO) { depCredentialStore.load() }
         depKey = credentials.access
         depRefresh = credentials.refresh
         depExpiresAt = credentials.expiresAt
+        depCredentialsReady = true
     }
 
     fun setDepTokens(t: DepApi.Tokens) {
@@ -842,7 +850,7 @@ class BabloGame(context: Context) {
         private set
     private var cpuAcc = 0.0
     private var nextMiner = 0
-    private var pendingBlocks = 0
+    private var pendingBlocks = prefs.getInt("pendingBlocks", 0).coerceAtLeast(0)
     private val savedNonces = LongArray(MAX_MINERS) { index ->
         prefs.getLong(if (index == 0) "nonce" else "nonce_$index", index.toLong() shl 48)
     }
@@ -921,9 +929,16 @@ class BabloGame(context: Context) {
     fun tickMining(dtSec: Double): MiningTick {
         val now = System.currentTimeMillis()
         if (now - clock >= 100) clock = now
+        val settled = settlePiWork()
         val firstMiner = cpu
-        if (firstMiner == null || !minerRunning) return MiningTick(0.0, 0, false)
+        if (firstMiner != null && minerRunning && pendingBlocks < MAX_PENDING_BLOCKS) {
+            runMinerCpus(firstMiner, dtSec)
+        }
+        startPiWork()
+        return settled
+    }
 
+    private fun runMinerCpus(firstMiner: BurmaldaCpu, dtSec: Double) {
         cpuAcc += cpuHz * dtSec
         val requested = cpuAcc.toInt()
         val budget = requested.coerceAtMost(MAX_INSTR_PER_TICK * minerPower / 100)
@@ -945,25 +960,14 @@ class BabloGame(context: Context) {
             }
         }
         nextMiner = (nextMiner + remainder) % minerCount
-
-        var earned = 0.0
-        var piSixSeven = false
-        val blocks = pendingBlocks
-        repeat(blocks) {
-            val reward = mineBlock()
-            earned += reward.amount
-            piSixSeven = piSixSeven || reward.sixSeven
-        }
-        pendingBlocks = 0
-        return MiningTick(earned, blocks, piSixSeven)
     }
 
     /** Награда за блок: знак π решает множитель, «67» подряд в π — x67. */
     data class BlockReward(val amount: Double, val digit: Int, val sixSeven: Boolean)
 
-    private fun mineBlock(): BlockReward {
+    private fun mineBlock(digit: Int): BlockReward {
         blocksFound++
-        val (digit, sixSeven) = nextPiDigit()
+        val sixSeven = recordPiDigit(digit)
         var amount = (perSecond + perClick * 3 + 67) * (digit + 1) / 5.0
         if (has(Perk.MINER_HASH)) amount *= 3
         if (sixSeven) amount *= if (has(Perk.PI_67)) 670.0 else 67.0
@@ -973,26 +977,79 @@ class BabloGame(context: Context) {
 
     // ---------- 🥧 Знаки π ----------
 
-    private val pi = PiSpigot.restore(prefs.getString("pi", null))
-    var piCount by mutableLongStateOf(pi.count)
+    private var piSave = prefs.getString("pi", null)
+    private var pi: PiSpigot? = null
+    var piCount by mutableLongStateOf(piSave?.substringAfterLast(',')?.toLongOrNull() ?: 0L)
         private set
     /** Последние знаки π (не больше 670), для экрана. */
     var piDigits by mutableStateOf(prefs.getString("piDigits", "") ?: "")
         private set
 
-    /** Считает следующий знак π. Второе значение — получилось ли «67» с предыдущим знаком. */
-    private fun nextPiDigit(): Pair<Int, Boolean> {
-        val d = pi.nextDigit()
-        val sixSeven = d == 7 && piDigits.endsWith("6")
+    private fun recordPiDigit(digit: Int): Boolean {
+        val sixSeven = digit == 7 && piDigits.endsWith("6")
         if (sixSeven) piSixSevens++
-        piDigits = (piDigits + d).takeLast(670)
-        piCount = pi.count
-        return d to sixSeven
+        piDigits = (piDigits + digit).takeLast(670)
+        return sixSeven
     }
 
-    /** Ручной знак π из вкладки майнера. */
-    fun computePiDigit(): BlockReward {
-        val (digit, sixSeven) = nextPiDigit()
+    private data class PiBatch(val pi: PiSpigot, val saved: String, val digits: IntArray)
+    private data class PiWork(val batch: Future<PiBatch>, val manual: CompletableDeferred<BlockReward>?)
+    private var piWork: PiWork? = null
+    private var manualPi: CompletableDeferred<BlockReward>? = null
+
+    private fun startPiWork() {
+        if (piWork != null) return
+        val manual = manualPi
+        val count = when {
+            manual != null -> 1
+            minerRunning -> minOf(pendingBlocks, PI_BATCH_SIZE)
+            else -> 0
+        }
+        if (count == 0) return
+        val snapshot = pi
+        val saved = piSave
+        piWork = PiWork(piExecutor.submit<PiBatch> {
+            val next = snapshot?.copy() ?: PiSpigot.restore(saved)
+            val digits = IntArray(count) { next.nextDigit() }
+            PiBatch(next, next.save(), digits)
+        }, manual)
+    }
+
+    private fun settlePiWork(): MiningTick {
+        val work = piWork
+        if (work == null || !work.batch.isDone) return EMPTY_MINING_TICK
+        piWork = null
+        if (work.manual == null && !minerRunning) return EMPTY_MINING_TICK
+
+        val batch = work.batch.get()
+        pi = batch.pi
+        piSave = batch.saved
+        piCount = batch.pi.count
+        if (work.manual != null) {
+            manualPi = null
+            work.manual.complete(rewardManualPi(batch.digits.single()))
+            return EMPTY_MINING_TICK
+        }
+
+        var earned = 0.0
+        var piSixSeven = false
+        for (digit in batch.digits) {
+            val reward = mineBlock(digit)
+            earned += reward.amount
+            piSixSeven = piSixSeven || reward.sixSeven
+        }
+        pendingBlocks -= batch.digits.size
+        return MiningTick(earned, batch.digits.size, piSixSeven)
+    }
+
+    suspend fun computePiDigit(): BlockReward {
+        val request = manualPi ?: CompletableDeferred<BlockReward>().also { manualPi = it }
+        startPiWork()
+        return request.await()
+    }
+
+    private fun rewardManualPi(digit: Int): BlockReward {
+        val sixSeven = recordPiDigit(digit)
         var amount = (perClick * 6.7 + 6.7) * (digit + 1)
         if (sixSeven) amount *= if (has(Perk.PI_67)) 670.0 else 67.0
         earn(amount)
@@ -1119,7 +1176,8 @@ class BabloGame(context: Context) {
             putLong("nonce", savedNonces[0])
             for (index in 1 until minerCount) putLong("nonce_$index", savedNonces[index])
             putInt("piSixSevens", piSixSevens)
-            putString("pi", pi.save())
+            putString("pi", piSave)
+            putInt("pendingBlocks", pendingBlocks)
             putString("piDigits", piDigits)
             putString("depOAuthState", depOAuthState)
             putLong("ultraStart", ultraStart)
@@ -1143,6 +1201,12 @@ class BabloGame(context: Context) {
     }
 
     companion object {
+        private const val PI_BATCH_SIZE = 16
+        private const val MAX_PENDING_BLOCKS = 64
+        private val EMPTY_MINING_TICK = MiningTick(0.0, 0, false)
+        private val piExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "bablo-pi").apply { isDaemon = true }
+        }
         const val SAVE_VERSION = 3
         const val CPU_MAX_LEVEL = 13
         const val MAX_MINERS = 8

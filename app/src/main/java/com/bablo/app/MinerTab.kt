@@ -25,7 +25,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,6 +51,8 @@ private fun hz(v: Double) = when {
 fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockReward) -> Unit, onDenied: () -> Unit) {
     val mono = FontFamily.Monospace
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var calculatingPi by remember { mutableStateOf(false) }
     var notificationDenied by remember { mutableStateOf(false) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationDenied = !granted || !MiningService.canShowNotification(context)
@@ -191,8 +195,20 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
             color = Color.White.copy(alpha = 0.6f),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = { onPi(game.computePiDigit()) }) {
-                Text("🔢 Вычислить следующий знак π")
+            FilledTonalButton(
+                enabled = !calculatingPi,
+                onClick = {
+                    calculatingPi = true
+                    scope.launch {
+                        try {
+                            onPi(game.computePiDigit())
+                        } finally {
+                            calculatingPi = false
+                        }
+                    }
+                },
+            ) {
+                Text(if (calculatingPi) "Считаем π…" else "🔢 Вычислить следующий знак π")
             }
         }
     }

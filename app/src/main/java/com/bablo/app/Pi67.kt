@@ -73823,7 +73823,9 @@ class PiSpigot private constructor(
         }
     }
 
-    fun save(): String = listOf(q, r, t, k, n, l).joinToString(",") + ",$count"
+    fun copy(): PiSpigot = PiSpigot(q, r, t, k, n, l).also { it.count = count }
+
+    fun save(): String = "hex:" + listOf(q, r, t, k, n, l).joinToString(",") { it.toString(16) } + ",$count"
 
     companion object {
         private val ONE = BigInteger.ONE
@@ -73836,10 +73838,15 @@ class PiSpigot private constructor(
         fun fresh() = PiSpigot(ONE, BigInteger.ZERO, ONE, ONE, THREE, THREE)
 
         fun restore(saved: String?): PiSpigot {
-            val p = saved?.split(',') ?: return fresh()
+            if (saved == null) return fresh()
+            val radix = if (saved.startsWith("hex:")) 16 else 10
+            val p = saved.removePrefix("hex:").split(',')
             if (p.size != 7) return fresh()
             return runCatching {
-                PiSpigot(BigInteger(p[0]), BigInteger(p[1]), BigInteger(p[2]), BigInteger(p[3]), BigInteger(p[4]), BigInteger(p[5]))
+                PiSpigot(
+                    BigInteger(p[0], radix), BigInteger(p[1], radix), BigInteger(p[2], radix),
+                    BigInteger(p[3], radix), BigInteger(p[4], radix), BigInteger(p[5], radix),
+                )
                     .also { it.count = p[6].toLong() }
             }.getOrElse { fresh() }
         }
