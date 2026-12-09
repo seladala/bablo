@@ -53,6 +53,7 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var calculatingPi by remember { mutableStateOf(false) }
+    var showQuest by remember { mutableStateOf(false) }
     var notificationDenied by remember { mutableStateOf(false) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationDenied = !granted || !MiningService.canShowNotification(context)
@@ -181,6 +182,11 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
             }
         }
 
+        FilledTonalButton(onClick = { showQuest = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (game.burmaldaHacked) "🔓 БУРМАЛДА‑67 · ×2 за блок"
+            else "🔐 Взлом БУРМАЛДЫ · ${game.burmaldaQuestSolved}/67")
+        }
+
         Text("🥧 Число π", fontWeight = FontWeight.Black, fontSize = 18.sp)
         val digits = game.piDigits
         val shownPi = when {
@@ -212,6 +218,7 @@ fun MinerTab(game: BabloGame, onUpgrade: () -> Unit, onPi: (BabloGame.BlockRewar
             }
         }
     }
+    if (showQuest) BurmaldaQuestDialog(game) { showQuest = false }
 }
 
 @Composable

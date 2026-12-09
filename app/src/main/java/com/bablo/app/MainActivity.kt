@@ -242,7 +242,8 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
             game.prepareMiner()
         }
     }
-    val winterEnabled = game.winterMode && foreground
+    var arcade by remember { mutableStateOf<ArcadeGame?>(null) }
+    val winterEnabled = game.winterMode && foreground && arcade == null
     var showSnow by remember { mutableStateOf(false) }
     LaunchedEffect(winterEnabled) {
         if (winterEnabled) withFrameNanos { }
@@ -530,7 +531,7 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
                 screenH = it.size.height.toFloat()
             }
     ) {
-        if (foreground && cosmicMode != null) {
+        if (foreground && arcade == null && cosmicMode != null) {
             CosmicBackdrop(cosmicMode, Modifier.matchParentSize())
         }
         Column(
@@ -795,8 +796,14 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
                     sound.play(Sfx.COIN, rate = 0.8f + b.digit / 9f)
                 }
             },
+            onArcade = { mode ->
+                sheetTab = -1
+                arcade = mode
+            },
         )
     }
+
+    arcade?.let { mode -> ArcadeDialog(mode, game) { arcade = null } }
 
     if (showWithdraw) {
         WithdrawDialog(

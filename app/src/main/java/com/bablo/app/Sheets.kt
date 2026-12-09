@@ -24,6 +24,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -58,7 +59,7 @@ private val TABS = listOf("🏭 Бизнес", "👆 Кнопка", "🧖 Хам
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BabloSheet(
+internal fun BabloSheet(
     game: BabloGame,
     initialTab: Int,
     onDismiss: () -> Unit,
@@ -70,6 +71,7 @@ fun BabloSheet(
     onSlotResult: (BabloGame.SlotResult) -> Unit,
     onCpuUpgrade: () -> Unit,
     onPi: (BabloGame.BlockReward) -> Unit,
+    onArcade: (ArcadeGame) -> Unit,
 ) {
     var tab by remember { mutableIntStateOf(initialTab) }
     ModalBottomSheet(
@@ -95,6 +97,14 @@ fun BabloSheet(
                 2 -> hammamTab(game, onHammamUp, onDenied)
                 3 -> {
                     item { UpdateCheckButton() }
+                    ArcadeGame.entries.forEach { mode ->
+                        item {
+                            FilledTonalButton(
+                                onClick = { onArcade(mode) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("${mode.title} · рекорд ${game.arcadeBest(mode)}") }
+                        }
+                    }
                     item {
                         ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                             Row(

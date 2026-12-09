@@ -296,6 +296,30 @@ class BabloGame(context: Context) {
 
     var winterMode by mutableStateOf(prefs.getBoolean("winterMode", false))
         private set
+    private val arcadeBests = ArcadeGame.entries.associateWith {
+        mutableIntStateOf(prefs.getInt("arcadeBest_${it.name}", 0))
+    }
+    var burmaldaQuestSolved by mutableIntStateOf(prefs.getInt("burmaldaQuestSolved", 0).coerceIn(0, BURMALDA_QUEST_LENGTH))
+        private set
+    val burmaldaHacked get() = burmaldaQuestSolved == BURMALDA_QUEST_LENGTH
+
+    internal fun arcadeBest(mode: ArcadeGame) = arcadeBests.getValue(mode).intValue
+
+    internal fun updateArcadeBest(mode: ArcadeGame, score: Int) {
+        val best = arcadeBests.getValue(mode)
+        if (score > best.intValue) best.intValue = score
+    }
+
+    internal fun solveBurmaldaStage(stage: Int, code: String): Boolean {
+        if (burmaldaHacked || stage != burmaldaQuestSolved + 1) return false
+        val challenge = BurmaldaChallenge.forStage(stage)
+        if (arcadeBest(ArcadeGame.JUMP) < challenge.jump || arcadeBest(ArcadeGame.BIRD) < challenge.bird ||
+            code.length != 4 || code.any { it.digitToIntOrNull(16) == null } || code.toIntOrNull(16) != challenge.answer
+        ) return false
+        burmaldaQuestSolved++
+        save()
+        return true
+    }
 
     fun updateWinterMode(enabled: Boolean) {
         winterMode = enabled
@@ -1002,6 +1026,7 @@ class BabloGame(context: Context) {
         val sixSeven = recordPiDigit(digit)
         var amount = (perSecond + perClick * 3 + 67) * (digit + 1) / 5.0
         if (has(Perk.MINER_HASH)) amount *= 3
+        if (burmaldaHacked) amount *= 2
         if (sixSeven) amount *= if (has(Perk.PI_67)) 670.0 else 67.0
         earn(amount)
         return BlockReward(amount, digit, sixSeven)
@@ -1009,9 +1034,9 @@ class BabloGame(context: Context) {
 
     // ---------- 🥧 Знаки π ----------
 
-    private var piSave = prefs.getString("pi", null)
-    private var pi: PiSpigot? = null
-    var piCount by mutableLongStateOf(piSave?.substringAfterLast(',')?.toLongOrNull() ?: 0L)
+    var piCount by mutableLongStateOf(prefs.getLong(
+        "piPosition", prefs.getString("pi", null)?.substringAfterLast(',')?.toLongOrNull() ?: 0L,
+    ).coerceAtLeast(0L))
         private set
     /** Последние знаки π (не больше 670), для экрана. */
     var piDigits by mutableStateOf(prefs.getString("piDigits", "") ?: "")
@@ -1024,8 +1049,7 @@ class BabloGame(context: Context) {
         return sixSeven
     }
 
-    private data class PiBatch(val pi: PiSpigot, val saved: String, val digits: IntArray)
-    private data class PiWork(val batch: Future<PiBatch>, val manual: CompletableDeferred<BlockReward>?)
+    private data class PiWork(val batch: Future<IntArray>, val manual: CompletableDeferred<BlockReward>?)
     private var piWork: PiWork? = null
     private var manualPi: CompletableDeferred<BlockReward>? = null
 
@@ -1038,13 +1062,8 @@ class BabloGame(context: Context) {
             else -> 0
         }
         if (count == 0) return
-        val snapshot = pi
-        val saved = piSave
-        piWork = PiWork(piExecutor.submit<PiBatch> {
-            val next = snapshot?.copy() ?: PiSpigot.restore(saved)
-            val digits = IntArray(count) { next.nextDigit() }
-            PiBatch(next, next.save(), digits)
-        }, manual)
+        val start = piCount
+        piWork = PiWork(piExecutor.submit<IntArray> { piSource.read(start, count) }, manual)
     }
 
     private fun settlePiWork(): MiningTick {
@@ -1053,25 +1072,23 @@ class BabloGame(context: Context) {
         piWork = null
         if (work.manual == null && !minerRunning) return EMPTY_MINING_TICK
 
-        val batch = work.batch.get()
-        pi = batch.pi
-        piSave = batch.saved
-        piCount = batch.pi.count
+        val digits = work.batch.get()
+        piCount += digits.size
         if (work.manual != null) {
             manualPi = null
-            work.manual.complete(rewardManualPi(batch.digits.single()))
+            work.manual.complete(rewardManualPi(digits.single()))
             return EMPTY_MINING_TICK
         }
 
         var earned = 0.0
         var piSixSeven = false
-        for (digit in batch.digits) {
+        for (digit in digits) {
             val reward = mineBlock(digit)
             earned += reward.amount
             piSixSeven = piSixSeven || reward.sixSeven
         }
-        pendingBlocks -= batch.digits.size
-        return MiningTick(earned, batch.digits.size, piSixSeven)
+        pendingBlocks -= digits.size
+        return MiningTick(earned, digits.size, piSixSeven)
     }
 
     suspend fun computePiDigit(): BlockReward {
@@ -1180,6 +1197,8 @@ class BabloGame(context: Context) {
     fun save() {
         prefs.edit().apply {
             putInt("version", SAVE_VERSION)
+            putInt("burmaldaQuestSolved", burmaldaQuestSolved)
+            arcadeBests.forEach { (mode, best) -> putInt("arcadeBest_${mode.name}", best.intValue) }
             putLong("lastSeen", System.currentTimeMillis())
             putLong("money", money.toRawBits())
             putLong("earned", totalEarned.toRawBits())
@@ -1208,7 +1227,8 @@ class BabloGame(context: Context) {
             putLong("nonce", savedNonces[0])
             for (index in 1 until minerCount) putLong("nonce_$index", savedNonces[index])
             putInt("piSixSevens", piSixSevens)
-            putString("pi", piSave)
+            putLong("piPosition", piCount)
+            putString("pi", null)
             putInt("pendingBlocks", pendingBlocks)
             putString("piDigits", piDigits)
             putString("depOAuthState", depOAuthState)
@@ -1236,7 +1256,8 @@ class BabloGame(context: Context) {
     }
 
     companion object {
-        private const val PI_BATCH_SIZE = 16
+        private const val PI_BATCH_SIZE = 64
+        private val piSource = PiDigits()
         private const val MAX_PENDING_BLOCKS = 64
         private val EMPTY_MINING_TICK = MiningTick(0.0, 0, false)
         private val piExecutor = Executors.newSingleThreadExecutor { runnable ->
