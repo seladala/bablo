@@ -46,7 +46,13 @@ enum class Gen(val emoji: String, val title: String, val flavor: String) {
     MULTIVERSE("🌌", "Мультивселенная", "Бабло во всех вселенных сразу"),
     REACTOR("⚛️", "ULTRA 6-7 Реактор", "Расщепляет 6 и 7 на бабло"),
     EYE("👁️", "Око Бабла", "Видит всё бабло мира"),
-    HAMMAM_DIM("♨️", "Хаммам-измерение", "Измерение, где всё — пар и бабло");
+    HAMMAM_DIM("♨️", "Хаммам-измерение", "Измерение, где всё — пар и бабло"),
+    BOTTLER("🍶", "Чекушечный завод", "Разливает туман по 250 мл"),
+    CLOUD("☁️", "Аренда облаков", "Сдаёт тень по минутам"),
+    ECHO("📡", "Биржа эха", "Продаёт каждое «ало» дважды"),
+    ORBIT("🛸", "Такси до Сатурна", "Счётчик крутится даже в гиперсне"),
+    TESSERACT("💠", "Склад 4D", "Сдаёт четвёртое измерение по кубометрам"),
+    VOID("🕳️", "Ломбард пустоты", "Принимает всё, включая отсутствие всего");
 
     val baseCost: Double get() = 15.0 * 100.0.pow(ordinal)
     val baseOut: Double get() = 0.1 * 65.0.pow(ordinal)
@@ -328,6 +334,30 @@ class BabloGame(context: Context) {
 
     /** 1, 10 или 0 (= максимум) — сколько генераторов покупать за раз. */
     var buyAmount by mutableIntStateOf(1)
+
+    private val souvenirs = Souvenir.entries.associateWith {
+        mutableIntStateOf(prefs.getInt("souvenir_${it.name}", 0).coerceAtLeast(0))
+    }
+    fun quantity(item: Souvenir) = souvenirs.getValue(item).intValue
+    var satellite by mutableStateOf(Souvenir.entries.firstOrNull {
+        it.name == prefs.getString("satellite", null) && quantity(it) > 0
+    })
+        private set
+
+    fun canBuy(item: Souvenir) = money >= item.price &&
+        (quantity(item) == 0 || (item == Souvenir.BOTTLE && quantity(item) < Int.MAX_VALUE))
+
+    fun buySouvenir(item: Souvenir): Boolean {
+        if (!canBuy(item)) return false
+        money -= item.price
+        souvenirs.getValue(item).intValue++
+        satellite = item
+        return true
+    }
+
+    fun toggleSatellite(item: Souvenir) {
+        if (quantity(item) > 0) satellite = if (satellite == item) null else item
+    }
 
     var skin by mutableStateOf(Skin.entries.firstOrNull { it.name == prefs.getString("skin", null) } ?: Skin.CLASSIC)
     val ownedSkins = mutableStateListOf<Skin>().apply {
@@ -1243,6 +1273,8 @@ class BabloGame(context: Context) {
             putBoolean("sound", soundOn)
             putBoolean("vibration", vibrationOn)
             putString("skin", skin.name)
+            souvenirs.forEach { (item, count) -> putInt("souvenir_${item.name}", count.intValue) }
+            putString("satellite", satellite?.name)
             putStringSet("skins", ownedSkins.map { it.name }.toSet())
             putStringSet("perks", ownedPerks.map { it.name }.toSet())
             putStringSet("achievements", unlocked.map { it.name }.toSet())

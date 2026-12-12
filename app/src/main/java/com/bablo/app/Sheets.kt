@@ -3,6 +3,9 @@ package com.bablo.app
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,7 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-private val TABS = listOf("🏭 Бизнес", "👆 Кнопка", "🧖 Хаммам", "🎨 Скины", "🏆 Ачивки", "📊 Стата", "🎰 ДЕП", "🎲 Слоты", "⛏️ Майнер")
+private val TABS = listOf("🏭 Бизнес", "👆 Кнопка", "🧖 Хаммам", "🎮 Игры и скины", "🏆 Ачивки", "📊 Стата", "🎰 ДЕП", "🎲 Слоты", "⛏️ Майнер", "🛍️ Магазин")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,8 +82,11 @@ internal fun BabloSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Text("💰 " + formatBablo(game.money), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 24.sp)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("💰 " + formatBablo(game.money), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black, fontSize = 21.sp)
+            FilledTonalButton(onClick = { tab = TABS.lastIndex }, enabled = tab != TABS.lastIndex) {
+                Text("🛍️ Магазин")
+            }
         }
         ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
             TABS.forEachIndexed { i, title ->
@@ -88,6 +95,7 @@ internal fun BabloSheet(
         }
         LazyColumn(
             Modifier.heightIn(min = 300.dp),
+            state = remember(tab) { LazyListState() },
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -99,10 +107,19 @@ internal fun BabloSheet(
                     item { UpdateCheckButton() }
                     ArcadeGame.entries.forEach { mode ->
                         item {
-                            FilledTonalButton(
-                                onClick = { onArcade(mode) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("${mode.title} · рекорд ${game.arcadeBest(mode)}") }
+                            val jump = mode == ArcadeGame.JUMP
+                            val tint = if (jump) Color(0xFF66F0C2) else Color(0xFFCCAEFF)
+                            Card(onClick = { onArcade(mode) }, shape = RoundedCornerShape(22.dp)) {
+                                Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.22f), Color(0xFF101425))))
+                                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (jump) "🪙" else "🐤", fontSize = 32.sp)
+                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                        Text(mode.title, fontWeight = FontWeight.Black, color = tint, fontSize = 20.sp)
+                                        Text("Рекорд · ${game.arcadeBest(mode)}")
+                                    }
+                                    Text("▶", color = tint, fontSize = 22.sp)
+                                }
+                            }
                         }
                     }
                     item {
@@ -141,6 +158,7 @@ internal fun BabloSheet(
                 5 -> item { StatsTab(game) }
                 6 -> item { DepTab(game, onDep, onDenied) }
                 7 -> item { SlotsTab(game, onSlotSpin, onSlotResult, onDenied) }
+                9 -> souvenirTab(game, onBuy)
                 else -> item { MinerTab(game, onCpuUpgrade, onPi, onDenied) }
             }
         }
@@ -163,6 +181,11 @@ private fun LazyListScope.businessTab(game: BabloGame, onBuy: () -> Unit) {
         }
     }
     val visible = Gen.entries.filter { game.genVisible(it) }
+    item {
+        Text("Открыто бизнесов · ${visible.size} из ${Gen.entries.size}", style = MaterialTheme.typography.labelLarge)
+        LinearProgressIndicator(progress = { visible.size.toFloat() / Gen.entries.size },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+    }
     items(visible) { GenRow(game, it, onBuy) }
     Gen.entries.firstOrNull { !game.genVisible(it) }?.let { next ->
         item {
@@ -186,7 +209,9 @@ private fun GenRow(game: BabloGame, g: Gen, onBuy: () -> Unit) {
     val n = game.count(g)
     val next = game.nextMilestone(g)
     ElevatedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val tint = MaterialTheme.colorScheme.primary
+        Row(Modifier.background(Brush.horizontalGradient(listOf(tint.copy(alpha = if (n > 0) 0.13f else 0.04f), Color.Transparent)))
+            .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(g.emoji, fontSize = 32.sp, modifier = Modifier.graphicsLayer { alpha = if (n > 0) 1f else 0.4f })
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -538,4 +563,44 @@ fun WithdrawDialog(game: BabloGame, onDismiss: () -> Unit, onWithdraw: () -> Uni
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
     )
+}
+
+private fun LazyListScope.souvenirTab(game: BabloGame, onBuy: () -> Unit) {
+    item {
+        Text("Бурмалда · ${Souvenir.entries.count { game.quantity(it) > 0 }} / ${Souvenir.entries.size}",
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+        Text("Чисто для красоты. Купленная вещь летает вокруг кнопки. Доход не меняется.",
+            style = MaterialTheme.typography.bodyMedium)
+    }
+    items(Souvenir.entries) { item ->
+        val count = game.quantity(item)
+        val active = item == game.satellite
+        Card(shape = RoundedCornerShape(22.dp), border = if (active) BorderStroke(1.dp, item.tint) else null) {
+            Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(
+                listOf(item.tint.copy(alpha = 0.16f), Color(0xFF111827)))).padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.background(item.tint.copy(alpha = 0.12f), RoundedCornerShape(16.dp)).padding(10.dp)) {
+                        Text(item.icon, fontSize = 30.sp)
+                    }
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(item.title + if (item == Souvenir.BOTTLE) " ×$count" else "",
+                            fontWeight = FontWeight.Bold, color = item.tint)
+                        Text(item.flavor, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                    if (count > 0) {
+                        TextButton(onClick = { game.toggleSatellite(item) }) {
+                            Text(if (active) "Снять" else "На орбиту")
+                        }
+                    }
+                    if (count == 0 || item == Souvenir.BOTTLE) {
+                        Button(enabled = game.canBuy(item), onClick = { if (game.buySouvenir(item)) onBuy() }) {
+                            Text("Купить · ${formatBablo(item.price)}")
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

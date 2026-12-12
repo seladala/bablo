@@ -1,6 +1,11 @@
 package com.bablo.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.sin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -71,7 +76,10 @@ internal class ArcadeRun(val mode: ArcadeGame, private val random: Random = Rand
         private set
     var camera = 0f
         private set
-    private var speed = 0f
+    var speed = 0f
+        private set
+    var elapsed = 0f
+        private set
     private var targetX = x
     private var nextPlatformX = 180f
     private var nextPlatformY = 520f
@@ -96,6 +104,7 @@ internal class ArcadeRun(val mode: ArcadeGame, private val random: Random = Rand
 
     fun step(dt: Float) {
         if (!started || ended || dt <= 0f) return
+        elapsed += dt
         if (mode == ArcadeGame.JUMP) jump(dt) else fly(dt)
     }
 
@@ -186,6 +195,7 @@ internal fun ArcadeDialog(mode: ArcadeGame, game: BabloGame, onDismiss: () -> Un
         game.save()
     }
 
+    val accent = if (mode == ArcadeGame.JUMP) Mint else Lilac
     Dialog(onDismissRequest = {
         game.save()
         onDismiss()
@@ -195,14 +205,18 @@ internal fun ArcadeDialog(mode: ArcadeGame, game: BabloGame, onDismiss: () -> Un
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(mode.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                Text(mode.title, Modifier.weight(1f), color = accent, fontWeight = FontWeight.Black, style = MaterialTheme.typography.headlineSmall)
                 TextButton(onClick = {
                     game.save()
                     onDismiss()
                 }) { Text("Выйти") }
             }
-            Text("Счёт $score · рекорд ${game.arcadeBest(mode)}", color = Gold)
-            Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
+            Row(Modifier.fillMaxWidth().background(accent.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("СЧЁТ   $score", color = Color.White, fontWeight = FontWeight.Black)
+                Text("РЕКОРД   ${game.arcadeBest(mode)}", color = Gold, fontWeight = FontWeight.Bold)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp))) {
                 Canvas(Modifier.fillMaxSize().pointerInput(run) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -228,7 +242,9 @@ internal fun ArcadeDialog(mode: ArcadeGame, game: BabloGame, onDismiss: () -> Un
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(if (ended) "Финиш · $score" else mode.controls, color = Color.White)
+                        Text(if (ended) "Финиш · $score" else mode.title, color = accent,
+                            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                        Text(if (ended) "Личный рекорд · ${game.arcadeBest(mode)}" else mode.controls, color = Color.White)
                         Button(onClick = {
                             if (ended) attempt++ else {
                                 run.start()
@@ -244,46 +260,92 @@ internal fun ArcadeDialog(mode: ArcadeGame, game: BabloGame, onDismiss: () -> Un
 
 private fun DrawScope.drawArcade(run: ArcadeRun) {
     val jump = run.mode == ArcadeGame.JUMP
-    drawRect(
-        Brush.verticalGradient(
-            if (jump) listOf(Color(0xFF102843), Color(0xFF11392F))
-            else listOf(Color(0xFF281C50), Color(0xFF10132D)),
-            endY = HEIGHT,
-        ),
-        size = Size(WIDTH, HEIGHT),
-    )
-    repeat(44) { i ->
-        val px = (i * 73 % 357).toFloat()
-        val py = (((i * 131 - run.camera * 0.3f) % HEIGHT) + HEIGHT) % HEIGHT
-        drawCircle(Color.White.copy(alpha = 0.22f), if (i % 7 == 0) 2.4f else 1.1f, Offset(px, py))
+    val time = run.elapsed
+    val sky = if (jump) listOf(Color(0xFF071634), Color(0xFF195684), Color(0xFF43B7AB))
+        else listOf(Color(0xFF100D36), Color(0xFF523678), Color(0xFFE36A88))
+    drawRect(Brush.verticalGradient(sky, endY = HEIGHT), size = Size(WIDTH, HEIGHT))
+    val planet = Offset(if (jump) 266f else 97f, 124f + 6f * sin(time * 0.5f))
+    val light = if (jump) Mint else Color(0xFFFFBC83)
+    drawCircle(Brush.radialGradient(listOf(light.copy(alpha = 0.55f), Color.Transparent), planet, 104f), 104f, planet)
+    drawCircle(Brush.verticalGradient(listOf(light, sky[1]), planet.y - 42f, planet.y + 42f), 42f, planet)
+    rotate(-21f, planet) {
+        drawOval(light.copy(alpha = 0.55f), planet - Offset(69f, 12f), Size(138f, 24f), style = Stroke(3f))
     }
-    if (jump) {
-        for (p in run.platforms) {
-            val at = Offset(p.x - p.width / 2, p.y - run.camera)
-            drawRoundRect(Mint.copy(alpha = 0.36f), at.copy(y = at.y + 3), Size(p.width, 12f), CornerRadius(5f))
-            drawRoundRect(Mint, at, Size(p.width, 5f), CornerRadius(2f))
-        }
-        val at = Offset(run.x, run.y - run.camera)
-        drawCircle(Gold, PLAYER, at)
-        drawCircle(Color(0xFFB87825), 7f, at)
-        drawCircle(Gold, 4f, at)
-    } else {
-        for (gate in run.gates) {
-            val top = gate.y - gate.gap / 2
-            val bottom = gate.y + gate.gap / 2
-            drawRect(Lilac.copy(alpha = 0.44f), Offset(gate.x, 0f), Size(54f, top))
-            drawRect(Lilac.copy(alpha = 0.44f), Offset(gate.x, bottom), Size(54f, HEIGHT - bottom))
-            for (p in 0..15) {
-                val py = p * 38f + (p * 7 % 13)
-                if (py < top - 8 || py > bottom + 8) {
-                    drawCircle(Lilac.copy(alpha = 0.47f), (4 + p % 5).toFloat(),
-                        Offset(gate.x + 9f + p * 9 % 36, py))
-                }
+    repeat(72) { i ->
+        val depth = 1 + i % 3
+        val px = (i * 73f - (if (jump) 0f else time * 8f * depth)) % WIDTH
+        val py = (i * 131f - run.camera * 0.09f * depth) % HEIGHT
+        val star = Offset((px + WIDTH) % WIDTH, py)
+        val alpha = 0.5f + 0.28f * sin(time * 2f + i)
+        drawCircle(Color.White, depth * 0.48f, star, alpha)
+        if (i % 9 == 0) drawLine(Color.White, star - Offset(0f, 3f), star + Offset(0f, 3f), alpha = alpha)
+    }
+    // Two layers of distant rooftops drift at different speeds.
+    repeat(2) { layer ->
+        val drift = if (jump) 0f else time * (layer + 1) * 13f
+        repeat(23) { i ->
+            val x = ((i * 19f - drift) % 437f + 437f) % 437f - 22f
+            val h = 20f + (i * 47 + layer * 29) % 85 + (1 - layer) * 48f
+            drawRect(sky[0], Offset(x, HEIGHT - h), Size(20f, h), alpha = 0.44f + layer * 0.38f)
+            if (layer == 1) repeat(3) { j ->
+                drawRect(light, Offset(x + 4f, HEIGHT - h + 6 + j * 7), Size(6f, 2f), alpha = 0.6f)
             }
         }
-        val at = Offset(run.x, run.y)
-        drawOval(Mint, at - Offset(22f, 5f), Size(24f, 11f))
-        drawOval(Gold, at - Offset(PLAYER, 10f), Size(26f, 20f))
-        drawCircle(Color(0xFF13162E), 2.5f, at + Offset(7f, -3f))
+    }
+
+    val at = Offset(run.x, run.y - run.camera)
+    if (jump) {
+        for (p in run.platforms) {
+            val edge = Offset(p.x - p.width / 2, p.y - run.camera)
+            drawRoundRect(Color(0xFF063340), edge, Size(p.width, 13f), CornerRadius(6f))
+            drawRoundRect(Mint, edge, Size(p.width, 7f), CornerRadius(4f))
+            drawLine(Color.White, edge + Offset(6f, 1f), edge + Offset(p.width - 6, 1f), 2f)
+            for (side in listOf(9f, p.width - 9f)) drawCircle(Mint, 1.6f, edge + Offset(side, 10f))
+        }
+        repeat(6) { i ->
+            drawCircle(Gold, 4f - i * 0.5f, at + Offset(sin(time * 12 + i) * 5, -run.speed * (i + 1) * 0.018f),
+                alpha = 0.48f - i * 0.07f)
+        }
+        drawCircle(Color(0xFFAA5315), PLAYER, at)
+        drawCircle(Gold, PLAYER - 1f, at - Offset(0f, 1f))
+        drawCircle(Color(0xFFBD6912), 8.5f, at, style = Stroke(1.6f))
+        rotate(time * 145f, at) {
+            drawRoundRect(Color(0xFFFFF3BA), at - Offset(2.5f, 6f), Size(5f, 12f), CornerRadius(2f))
+            drawCircle(Color.White, 2.4f, at - Offset(7f, 7f))
+        }
+    } else {
+        for (gate in run.gates) {
+            if (gate.x > WIDTH) continue
+            val top = gate.y - gate.gap / 2
+            val bottom = gate.y + gate.gap / 2
+            val rock = Brush.horizontalGradient(listOf(Color(0xFF362652), Color(0xFF80609E), Color(0xFF30234F)),
+                gate.x, gate.x + 54f)
+            drawRect(rock, Offset(gate.x, 0f), Size(54f, top))
+            drawRect(rock, Offset(gate.x, bottom), Size(54f, HEIGHT - bottom))
+            for (p in 0..15) {
+                val py = p * 38f + (p * 7 % 13)
+                if (py < top - 15 || py > bottom + 15) {
+                    val crater = Offset(gate.x + 10f + p * 9 % 34, py)
+                    val radius = 5f + p % 5
+                    drawCircle(Lilac, radius, crater)
+                    drawCircle(Color(0xFF392655), radius, crater - Offset(0f, 2f))
+                }
+            }
+            for (y in listOf(top - 6f, bottom)) {
+                drawRoundRect(if (gate.cleared) Mint else Lilac, Offset(gate.x, y), Size(54f, 6f), CornerRadius(3f))
+            }
+        }
+        rotate((run.speed * 0.09f).coerceIn(-28f, 45f), at) {
+            drawCircle(Color(0xFF612840), PLAYER, at)
+            drawCircle(Gold, PLAYER - 1, at)
+            drawOval(Color(0xFFFFF1C0), at + Offset(-6f, 2f), Size(16f, 9f))
+            drawOval(Color(0xFFFF7846), at + Offset(8f, -1f), Size(10f, 5f))
+            drawCircle(Color.White, 5f, at + Offset(6f, -4f))
+            drawCircle(sky[0], 2.7f, at + Offset(7f, -4f))
+            rotate(38f * sin(time * 22f), at - Offset(5f, 0f)) {
+                drawOval(Color(0xFF156775), at - Offset(21f, 4f), Size(18f, 11f))
+                drawOval(Mint, at - Offset(21f, 6f), Size(18f, 10f))
+            }
+        }
     }
 }

@@ -12,6 +12,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -20,7 +23,7 @@ import kotlin.random.Random
 private const val TURN = 2f * PI.toFloat()
 
 @Composable
-internal fun CosmicBackdrop(mode: CosmicMode, modifier: Modifier) {
+internal fun CosmicBackdrop(mode: CosmicMode, button: Offset, buttonRadius: Float, modifier: Modifier) {
     val transition = rememberInfiniteTransition(label = "cosmic")
     val phase by transition.animateFloat(
         0f, TURN,
@@ -34,10 +37,25 @@ internal fun CosmicBackdrop(mode: CosmicMode, modifier: Modifier) {
     val vertices = remember { Array(16) { Offset.Zero } }
     Canvas(modifier) {
         val angle = phase
-        val radius = size.minDimension * 0.39f
-        val origin = Offset(center.x, size.height * 0.52f)
+        val radius = maxOf(size.minDimension * 0.42f, buttonRadius * 1.65f)
+        val origin = if (button == Offset.Zero) center else button
+        val glow = if (mode == CosmicMode.FOUR_D) Color(0xFF4648FF) else Color(0xFFC450FF)
+        drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = 0.54f), Color.Transparent),
+            origin, radius * 1.5f), radius * 1.5f, origin)
+        stars.forEachIndexed { index, star ->
+            val direction = Offset(cos(star.x * TURN), sin(star.x * TURN))
+            val travel = (star.y + angle / TURN * 2f) % 1f
+            val point = origin + direction * (radius * (0.32f + travel * travel * 2.4f))
+            drawLine(if (index % 2 == 0) Color.White else glow,
+                point, point + direction * (radius * travel * 0.09f), 1.dp.toPx(), alpha = sin(travel * PI.toFloat()) * 0.74f)
+        }
         when (mode) {
             CosmicMode.FOUR_D -> {
+                repeat(5) { layer ->
+                    val depth = (layer + angle / TURN * 5f) % 5f / 5f
+                    drawCircle(Color(0xFF78DAFF), radius * (0.54f + depth * 0.8f), origin,
+                        alpha = sin(depth * PI.toFloat()) * 0.28f, style = Stroke(1.dp.toPx()))
+                }
                 val cosine = cos(angle)
                 val sine = sin(angle)
                 for (vertex in vertices.indices) vertices[vertex] = origin + projectVertex(vertex, cosine, sine) * radius
@@ -46,9 +64,14 @@ internal fun CosmicBackdrop(mode: CosmicMode, modifier: Modifier) {
                         val neighbor = vertex xor (1 shl axis)
                         if (neighbor <= vertex) continue
                         val tint = if (axis == 3) Color(0xFFFF7AED) else Color(0xFF61F3FD)
-                        drawLine(tint.copy(alpha = 0.42f), vertices[vertex], vertices[neighbor], strokeWidth = 2.5f)
+                        val start = vertices[vertex]
+                        val end = vertices[neighbor]
+                        drawLine(tint, start, end, 6.dp.toPx(), alpha = 0.12f)
+                        drawLine(tint, start, end, 1.2.dp.toPx(), alpha = 0.81f)
+                        val t = (angle / TURN * 3f + vertex * 0.17f) % 1f
+                        drawCircle(Color.White, 1.9.dp.toPx(), start + (end - start) * t)
                     }
-                    drawCircle(Color.White.copy(alpha = 0.72f), 3f, vertices[vertex])
+                    drawCircle(Color.White.copy(alpha = 0.72f), 2.5.dp.toPx(), vertices[vertex])
                 }
             }
             CosmicMode.GALACTIC -> {
@@ -76,8 +99,10 @@ private fun projectVertex(vertex: Int, cosine: Float, sine: Float): Offset {
     val w = if (vertex and 8 == 0) -1f else 1f
     val rotatedX = x * cosine - w * sine
     val rotatedW = x * sine + w * cosine
-    val rotatedY = y * cosine - z * sine
-    val rotatedZ = y * sine + z * cosine
+    val cos2 = cosine * cosine - sine * sine
+    val sin2 = 2f * sine * cosine
+    val rotatedY = y * cos2 - z * sin2
+    val rotatedZ = y * sin2 + z * cos2
     val depth = 1f / (4f - rotatedW) / (1.3f - rotatedZ * 0.16f)
     return Offset(rotatedX * depth, rotatedY * depth) * 1.7f
 }

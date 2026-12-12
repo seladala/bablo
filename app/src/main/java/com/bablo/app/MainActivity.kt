@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -223,11 +224,15 @@ private fun BabloTheme(game: BabloGame, content: @Composable () -> Unit) {
             onPrimary = Color.Black,
             secondary = secondary,
             onSecondary = Color.Black,
+            secondaryContainer = Color(0xFF25334C),
+            onSecondaryContainer = Color(0xFFE5EDFF),
+            onSurface = Color(0xFFF3F7FF),
+            onSurfaceVariant = Color(0xFFC5D1E6),
             tertiary = Color(0xFF80D8FF),
-            surface = Color(0xFF121A15),
-            surfaceContainerLow = Color(0xFF16201A),
-            surfaceContainer = Color(0xFF1A251E),
-            surfaceContainerHigh = Color(0xFF1F2B23),
+            surface = Color(0xFF0C1221),
+            surfaceContainerLow = Color(0xFF141E30),
+            surfaceContainer = Color(0xFF19253A),
+            surfaceContainerHigh = Color(0xFF22304A),
         ),
         content = content,
     )
@@ -532,7 +537,7 @@ private fun BabloScreen(game: BabloGame, sound: SoundEngine, foreground: Boolean
             }
     ) {
         if (foreground && arcade == null && cosmicMode != null) {
-            CosmicBackdrop(cosmicMode, Modifier.matchParentSize())
+            CosmicBackdrop(cosmicMode, buttonCenter, buttonRadius, Modifier.matchParentSize())
         }
         Column(
             Modifier
@@ -953,7 +958,9 @@ private fun StatsPanel(game: BabloGame, onWithdraw: () -> Unit) {
         shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.elevatedCardColors(containerColor = Color.Black.copy(alpha = 0.35f)),
     ) {
-        Box(Modifier.fillMaxWidth()) {
+        val tint = MaterialTheme.colorScheme.primary
+        Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(tint.copy(alpha = 0.13f), Color(0xD90C1221))))
+            .border(1.dp, tint.copy(alpha = 0.26f), RoundedCornerShape(28.dp))) {
             Row(Modifier.align(Alignment.TopEnd)) {
                 TextButton(onClick = { game.soundOn = !game.soundOn }) {
                     Text(if (game.soundOn) "🔊" else "🔇", fontSize = 18.sp)
@@ -974,9 +981,10 @@ private fun StatsPanel(game: BabloGame, onWithdraw: () -> Unit) {
                         game.mode67 -> "УЛЬТИМАТИВНОЕ БАБЛО · 67"
                         else -> "УЛЬТИМАТИВНОЕ БАБЛО"
                     },
-                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.fillMaxWidth().padding(end = 94.dp),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary,
-                    letterSpacing = 2.sp,
+                    letterSpacing = 1.sp,
                 )
                 Text(
                     "💰 " + formatBablo(game.money),
@@ -1269,6 +1277,14 @@ private fun UltimateButton(
             rotate(ringAngle) {
                 drawCircle(Brush.sweepGradient(ring, center), radius = r * 0.97f, style = Stroke(width = r * 0.07f))
             }
+            rotate(-ringAngle) {
+                repeat(36) { tick ->
+                    rotate(tick * 10f) {
+                        drawLine(Color.White.copy(alpha = if (tick % 3 == 0) 0.84f else 0.35f),
+                            center - Offset(0f, r * 0.88f), center - Offset(0f, r * 0.92f), r * 0.012f)
+                    }
+                }
+            }
             // Шкала комбо до ULTRA 6-7
             if (comboFrac > 0f) {
                 val rr = r * 1.08f
@@ -1365,6 +1381,18 @@ private fun UltimateButton(
                         )
                     }
                 }
+            }
+        }
+        game.satellite?.let { item ->
+            val orbit = rememberInfiniteTransition(label = "satellite")
+            val angle by orbit.animateFloat(0f, 6.2831855f,
+                infiniteRepeatable(tween(7400, easing = LinearEasing)), label = "orbit")
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val radius = constraints.maxWidth * 0.49f
+                Text(item.icon, fontSize = 25.sp, modifier = Modifier.graphicsLayer {
+                    translationX = cos(angle) * radius
+                    translationY = sin(angle) * radius
+                }.background(Color(0xFF111827), CircleShape).border(2.dp, item.tint, CircleShape).padding(5.dp))
             }
         }
     }
